@@ -8,6 +8,29 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.14 — Freeform Editing · Asset Proxy · Self-Contained Export · 自由操控编辑
+*2026-06-04 · v1.14.0*
+
+**EN**
+- 🔷 **Shape editor**: double-click any SVG shape or colored box → tweak fill / stroke / stroke-width / size / radius / opacity
+- ⠿ **Drag to reorder blocks**: hover a paragraph in the editor → grab the left `⠿` handle → drop it anywhere
+- ✋ **Freeform move**: grab a selected element to drag it (live `translate`); turn any selection into a floating, arrow-key-nudgeable layer (📦 drop-anywhere / 📐 float)
+- ↩ **Undo / Redo** across all the above: `Ctrl/Cmd+Z` undo · `Ctrl/Cmd+Shift+Z` (or `Ctrl+Y`) redo (50-step memory stack, native undo still works inside inputs)
+- 🖼 **Asset proxy**: HTML in scan roots can finally load its sibling images / fonts / CSS / JS — rewritten to a safe `/api/asset` route (scan-root + extension whitelist)
+- 📦 **Self-contained export**: `scripts/embed-images.py` inlines relative images as data URIs so an HTML can be shared as a single file (dry-run by default, auto-backup before `--apply`)
+- 🛡 Zero npm dependency, all editor logic inlined in `saver-runtime.js`
+
+**中文**
+- 🔷 **形状编辑**：双击任意 SVG 图形或彩色装饰盒 → 改填充/描边色、描边粗细、尺寸、圆角、透明度
+- ⠿ **段落拖拽重排**：鼠标移到编辑器里的段落 → 抓左侧 `⠿` 把手 → 拖到任意位置松手
+- ✋ **自由移动**：选中元素后按住即可拖（实时 `translate`）；还能把任意选区变成可用方向键精确微调的浮动图层（📦 拖到任意处 / 📐 浮动定位）
+- ↩ **撤销/重做**覆盖以上所有操作：`Ctrl/Cmd+Z` 撤销 · `Ctrl/Cmd+Shift+Z`（或 `Ctrl+Y`）重做（50 步内存栈，输入框内仍走浏览器原生 undo）
+- 🖼 **资源代理**：扫描目录里的 HTML 终于能加载同目录的图片/字体/CSS/JS——透明改写到安全的 `/api/asset` 路由（扫描根 + 后缀双白名单）
+- 📦 **自包含导出**：`scripts/embed-images.py` 把相对图片内联成 data URI，HTML 可作为单文件分发（默认 dry-run，`--apply` 写盘前自动备份）
+- 🛡 零 npm 依赖，编辑器逻辑全部内联到 `saver-runtime.js`
+
+---
+
 ## v1.13 — Markdown Three-View · Markdown 三视图
 *2026-05-17 → 2026-05-18 · v1.13.0 → v1.13.1*
 

@@ -7,6 +7,81 @@
 
 ---
 
+## [v1.14.0] — 2026-06-04 · 10:55 · 编辑器自由操控 + 资源代理 + 自包含导出
+
+> 提交 `a04b702`。这一版把 DocCenter 的编辑能力从"改文字/改图片"推进到"像在画布上自由摆弄元素"：双击改形状、抓把手拖段落、按住元素自由移动、全局撤销重做；同时打通了"扫描目录里的 HTML 引用同目录图片却加载不出来"的老堵点，并新增一个把 HTML 内联成单文件的导出脚本。
+>
+> ⚠️ **流程说明**：本版代码先于 plan/CHANGELOG 落地，事后按 ITERATION-SOP 回溯补齐了 plan（`docs/superpowers/plans/2026-06-04-v1.14-editor-freeform-and-selfcontained.md`）、本 CHANGELOG 与机器可验证的收尾验证。前端交互项待 Louis 浏览器实测。
+
+### 👤 用户故事
+
+**场景**：Louis 在 DocCenter 里改一份带 SVG 图表和彩色卡片的 onepager——想把某个圆调小一点、换个填充色，把第三段挪到第一段前面，再把一张配图稍微往右挪两个像素对齐网格。
+
+**之前**：
+- 改形状要回 AI 重生成，或手撸 SVG 属性；
+- 调段落顺序只能剪切再粘贴，富文本里一不小心就把样式带丢；
+- 微调元素位置只有 Cmd+长按方向键一条路，想直接拖却拖不动；
+- 一旦手滑，浏览器原生 undo 在 contenteditable 里经常"撤过头"或撤不动；
+- 而且这份 HTML 引用了 `assets/persona-*.png`，在 DocCenter 里打开图直接裂了（相对路径加载不到）。
+
+**现在**：
+- **双击**那个圆 → 面板里拖滑块改色改大小，`📐 移动`还能直接切到像素微调；
+- 鼠标移到段落左边抓 `⠿` 把手，**拖到**目标位置松手即重排；
+- 选中配图**按住就能拖**，或把任意选区 `📐 浮动定位`成可用方向键推的图层；
+- 任何一步错了 **`Cmd+Z`** 退回，`Cmd+Shift+Z` 再回去；
+- 图也不裂了——后端把相对路径透明代理到 `/api/asset`，原样显示；
+- 改完想发给同事？跑一句 `embed-images.py --apply`，HTML 连图一起打包成一个文件。
+
+**一句话**：DocCenter 从"能编辑 HTML"升级成"能像在设计稿上自由摆弄 HTML"，且改完能一键打包带走。
+
+### 🔧 改动 / 三段式
+
+| 维度 | 内容 |
+|---|---|
+| 问题① | 扫描目录里的 HTML 引用同目录相对资源（图片/字体/CSS）时加载不出来——iframe 的相对路径基准是 `/api/file`，找不到磁盘上的兄弟文件 |
+| 根因① | DocCenter 把 HTML 内容通过 `/api/file` 注入返回，浏览器解析相对 URL 时以该路由为基准，而真实文件在用户磁盘的任意 scan_root 下 |
+| 解法① | 加载 HTML 时 `_rewrite_html_assets` 把相对 URL（`img/link/script/source/audio/video/iframe/track/embed/object` 的 `src/href/xlink:href/poster/data` + `<style>` 块 + `style=""` 内 `url()`）改写为 `/api/asset?path=<绝对路径>`；新增 `handle_asset` 走 `_resolve_safe`（scan_root 白名单）+ `_ASSET_EXT_WHITELIST`（后缀白名单）双闸代理，绝对/特殊协议（`data:/http/`、`//`、`/` 开头等）一律不改写 |
+| 问题② | 富文本编辑只能改文字和图片，改形状/调顺序/精确位移/撤销都很别扭 |
+| 根因② | `saver-runtime.js` 此前只有 ElementPositioner（Cmd+长按微调）和 ImageEditor，缺形状编辑、块重排、自由拖、统一撤销 |
+| 解法② | 新增 4 个独立 IIFE 模块 + 增强 ElementPositioner，详见下「📐 架构」 |
+| 问题③ | 改好的 HTML 发给别人，对方看不到图（相对路径失效） |
+| 解法③ | 新增 `scripts/embed-images.py`：把相对图片内联成 `data:` URI，得到自包含单文件；dry-run 默认，`--apply` 写盘前在 `_auto-save/{stem}-pre-embed-{ts}.html` 备份 |
+
+### 🔧 功能（saver-runtime.js · 5 个模块）
+
+- **ElementPositioner（增强）**：选中元素后**按住元素本身即可拖动**，实时改 `transform: translate`；拖动期用 `body.__dc_pos_dragging` + 选中元素 `isolation` 建独立 stacking context 防被后续元素遮挡；`liftAncestorOverflow`/`restoreAncestorOverflow` 临时解除祖先 `overflow` 裁剪，松手还原。
+- **BlockReorderer**：hover contenteditable 内块级元素（`p/h1-h6/blockquote/pre/ul/ol/li/table/figure/hr/div`，**不含 IMG**）→ 左侧浮 `⠿` 把手 → 拖动显示段首约 80 字的 ghost + dropzone 指示线；`mouseup` 当下坐标重算落点防漂移；把手左侧设虚拟扩展热区让鼠标途中不脱离；30ms 节流。
+- **ShapeEditor**：dblclick 形状（SVG `circle/rect/ellipse/line/polyline/polygon/path/svg` + HTML 装饰盒，按视觉特征识别）→ 面板改 填充/描边色（`∅` 无填充/无描边）、描边粗细、尺寸（按形状显示 `r` / `rx ry` / `w h`，宽高各带 `↻` 重置回自适应）、圆角、透明度；`📐 移动`切到 ElementPositioner。黑名单排除 `iframe/video/audio/canvas/object/embed` + `body/html` + 工具栏。
+- **FreeContentMover**：选中文字/HTML → 选区右下角浮 `📦 拖到这里`（拖动 ghost + 插入光标线，松手处落点插入）和 `📐 浮动定位`（包成 `inline-block` 浮动元素并 `ElementPositioner.select`）。
+- **UndoManager**：内存 `innerHTML` 快照栈，`HISTORY_LIMIT=50`；`Ctrl/Cmd+Z` 撤销、`Ctrl/Cmd+Shift+Z` 或 `Ctrl+Y` 重做；新改动清空 redo 栈；`suppress` 防自身入栈；`input/textarea` 内不拦截（让浏览器原生 undo 接管）；toast 反馈剩余步数。
+
+### 📐 架构
+
+- **5 模块互不抢事件**：各有独立触发通道——Cmd+长按（Positioner）/ 把手 mousedown（Reorderer）/ dblclick（Shape）/ 选区浮按钮（FreeMover）/ 快捷键（Undo）。ShapeEditor、FreeContentMover 通过 `ElementPositioner.select(el)` 复用位置微调，不重复造轮子。
+- **代理 vs 内联分工**：在 DocCenter 内浏览/编辑走 `/api/asset` 透明代理（不动原文件、体积小）；要分发/归档时用 `embed-images.py` 一次性自包含。两条都复用 `_resolve_safe` + 后缀白名单，绝不越界。
+- **embed 幂等**：`srcset` 已含 `data:` 则整体跳过，同图去重缓存，脚本可反复运行不重复膨胀。
+- **零依赖**：前端全部内联进 `saver-runtime.js`（本次 +1755 行），脚本仅用 Python 标准库。
+
+### 🤔 设计决策
+
+- **为什么不在前端 JS 里直接改相对 URL，而放后端改写？** 前端拿到的 HTML 已被浏览器按 `/api/file` 解析过相对路径，事后改 DOM 既漏 CSS `url()` 又漏动态注入；后端在返回前正则改写是唯一能一次覆盖标签属性 + `<style>` + `style=""` 的位置。
+- **为什么 UndoManager 用内存栈而非接入时光机快照？** 时光机是磁盘级、2 秒一存的"版本"，粒度粗；编辑期需要的是即时、细粒度、刷新即弃的操作级 undo，两者定位互补不冲突。
+- **为什么 embed 默认 dry-run？** 内联会让 HTML 体积涨数倍（base64 +33%），默认只预览体积变化、让用户确认后再 `--apply`，且写盘前强制备份。
+
+### ✅ 验证（铁律 4.1）
+
+机器可验证（本次已通过，输出见 plan Task 4）：
+- [x] `/api/asset` 无参数 → `400 missing path`（确认运行进程已是新代码）
+- [x] scan_roots 内合法图片 → `200 image/png`（1.58MB）
+- [x] scan_roots 外（`/etc/hosts`）/ 不存在文件 / 非白名单后缀 → `404`（路径穿越保护生效）
+- [x] `/api/file` 加载 `onepager.html` → 相对图片重写为 `/api/asset?path=…`，saver-runtime 新模块（UndoManager）已注入
+- [x] `embed-images.py` dry-run（telunsu-audience）→ 2/2 HTML、各嵌 1 图、体积 48KB→3.8MB、明确"未修改"
+
+待 Louis 浏览器实测（本环境无 node、无法操控浏览器；`_auto-save/` 内 `shape-demo`/`reorder-demo`/`v2~v6` 大量快照表明已反复实测）：
+- [ ] 双击改形状 / hover 拖段落 / 选中拖元素 / 选区 📦📐 / Cmd+Z 系列撤销重做 各自生效且共存
+
+---
+
 ## [v1.13.1] — 2026-05-18 · 22:50 · 右键菜单新增「在新标签页打开」
 
 > Louis 截图反馈：在 DocCenter 侧栏右键文件时，菜单只有「Finder / 复制路径 / 复制文件名」三档操作系统级动作，缺一个**在浏览器新标签页打开**的选项。v1.13.0 加 md 三视图后，"同时打开两篇 md 对比"的诉求变明显（左 tab 看 A 文件 / 右 tab 看 B 文件），这个 patch 补上。
