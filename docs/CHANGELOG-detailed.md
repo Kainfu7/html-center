@@ -22,7 +22,7 @@
 - 调段落顺序只能剪切再粘贴，富文本里一不小心就把样式带丢；
 - 微调元素位置只有 Cmd+长按方向键一条路，想直接拖却拖不动；
 - 一旦手滑，浏览器原生 undo 在 contenteditable 里经常"撤过头"或撤不动；
-- 而且这份 HTML 引用了 `assets/persona-*.png`，在 DocCenter 里打开图直接裂了（相对路径加载不到）。
+- 而且这份 HTML 引用了 `assets/photo-*.png`，在 DocCenter 里打开图直接裂了（相对路径加载不到）。
 
 **现在**：
 - **双击**那个圆 → 面板里拖滑块改色改大小，`📐 移动`还能直接切到像素微调；
@@ -75,7 +75,7 @@
 - [x] scan_roots 内合法图片 → `200 image/png`（1.58MB）
 - [x] scan_roots 外（`/etc/hosts`）/ 不存在文件 / 非白名单后缀 → `404`（路径穿越保护生效）
 - [x] `/api/file` 加载 `onepager.html` → 相对图片重写为 `/api/asset?path=…`，saver-runtime 新模块（UndoManager）已注入
-- [x] `embed-images.py` dry-run（telunsu-audience）→ 2/2 HTML、各嵌 1 图、体积 48KB→3.8MB、明确"未修改"
+- [x] `embed-images.py` dry-run（某 scan_root 项目目录）→ 2/2 HTML、各嵌 1 图、体积 48KB→3.8MB、明确"未修改"
 
 待 Louis 浏览器实测（本环境无 node、无法操控浏览器；`_auto-save/` 内 `shape-demo`/`reorder-demo`/`v2~v6` 大量快照表明已反复实测）：
 - [ ] 双击改形状 / hover 拖段落 / 选中拖元素 / 选区 📦📐 / Cmd+Z 系列撤销重做 各自生效且共存

@@ -8,11 +8,11 @@
     <key>ProgramArguments</key>
     <array>
         <string>/opt/homebrew/bin/python3</string>
-        <string>/Users/louiscxqiu/CodeBuddy/openclaw-cb/软件项目探索/html-doc-center/server.py</string>
+        <string>/Users/YOUR_USERNAME/path/to/html-doc-center/server.py</string>
     </array>
 
     <key>WorkingDirectory</key>
-    <string>/Users/louiscxqiu/CodeBuddy/openclaw-cb/软件项目探索/html-doc-center</string>
+    <string>/Users/YOUR_USERNAME/path/to/html-doc-center</string>
 
     <key>RunAtLoad</key>
     <true/>
