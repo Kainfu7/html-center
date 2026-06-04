@@ -2486,7 +2486,19 @@
         .__dc_pos_selected {
           outline: 2px dashed #3B82F6 !important;
           outline-offset: 3px !important;
-          position: relative;
+          position: relative !important;
+          z-index: 999999 !important;
+          cursor: move !important;
+        }
+        /* 拖动期间用 isolation 创建独立 stacking context，避免被同 context 的后续元素 paint 在上面 */
+        body.__dc_pos_dragging .__dc_pos_selected {
+          z-index: 999999;
+          isolation: isolate;
+        }
+        body.__dc_pos_dragging,
+        body.__dc_pos_dragging * {
+          cursor: grabbing !important;
+          user-select: none !important;
         }
         #__dc_pos_popover {
           position: fixed;
@@ -2583,13 +2595,102 @@
       deselectElement();
       selectedEl = el;
       el.classList.add("__dc_pos_selected");
+      el.addEventListener("mousedown", onSelectedElMouseDown, true);
       renderPopover(el);
     }
 
     function deselectElement() {
-      if (selectedEl) selectedEl.classList.remove("__dc_pos_selected");
+      if (selectedEl) {
+        selectedEl.classList.remove("__dc_pos_selected");
+        try { selectedEl.removeEventListener("mousedown", onSelectedElMouseDown, true); } catch (_) {}
+      }
       selectedEl = null;
       if (popover) { popover.remove(); popover = null; }
+    }
+
+    // 选中状态下，鼠标按住元素本身即可拖动（实时改 transform: translate）
+    function onSelectedElMouseDown(e) {
+      if (!selectedEl || e.button !== 0) return;
+      // 在浮窗内点击不触发拖动（避免误拦输入框）
+      if (e.target.closest && e.target.closest("#__dc_pos_popover")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      startDrag(e);
+    }
+
+    function startDrag(e) {
+      if (!selectedEl) return;
+      const startX = e.clientX, startY = e.clientY;
+      const cur = parseTransform(selectedEl);
+      const startTx = cur.tx, startTy = cur.ty;
+      const others = cur.others;
+      document.body.classList.add("__dc_pos_dragging");
+      // 临时解除祖先链上的 overflow 裁切，让被拖元素溢出父容器后仍可见
+      liftAncestorOverflow(selectedEl);
+      let moved = false;
+
+      function onMove(ev) {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) moved = true;
+        if (!moved) return;
+        const newTx = startTx + dx;
+        const newTy = startTy + dy;
+        applyTransform(selectedEl, newTx, newTy, others);
+        // 实时同步到浮窗 X/Y 输入框
+        const xIn = document.getElementById("__dc_pos_x");
+        const yIn = document.getElementById("__dc_pos_y");
+        if (xIn) xIn.value = Math.round(newTx);
+        if (yIn) yIn.value = Math.round(newTy);
+      }
+      function onUp() {
+        document.removeEventListener("mousemove", onMove, true);
+        document.removeEventListener("mouseup", onUp, true);
+        document.body.classList.remove("__dc_pos_dragging");
+        // 还原祖先 overflow
+        restoreAncestorOverflow();
+        if (moved) {
+          try { markDirty && markDirty(); } catch (_) {}
+        }
+      }
+      document.addEventListener("mousemove", onMove, true);
+      document.addEventListener("mouseup", onUp, true);
+    }
+
+    // —— 祖先 overflow 临时解除（仅拖动期间），让元素能溢出父容器显示 ——
+    let savedAncestorStyles = [];
+    function liftAncestorOverflow(el) {
+      savedAncestorStyles = [];
+      const CLIP = ["hidden", "clip", "auto", "scroll"];
+      let cur = el.parentElement;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        const cs = getComputedStyle(cur);
+        if (CLIP.includes(cs.overflow) || CLIP.includes(cs.overflowX) || CLIP.includes(cs.overflowY)) {
+          savedAncestorStyles.push({
+            el: cur,
+            overflow: cur.style.overflow,
+            overflowX: cur.style.overflowX,
+            overflowY: cur.style.overflowY,
+            zIndex: cur.style.zIndex,
+          });
+          cur.style.overflow = "visible";
+          cur.style.overflowX = "visible";
+          cur.style.overflowY = "visible";
+        }
+        cur = cur.parentElement;
+      }
+    }
+
+    function restoreAncestorOverflow() {
+      savedAncestorStyles.forEach(s => {
+        try {
+          s.el.style.overflow = s.overflow;
+          s.el.style.overflowX = s.overflowX;
+          s.el.style.overflowY = s.overflowY;
+          s.el.style.zIndex = s.zIndex;
+        } catch (_) {}
+      });
+      savedAncestorStyles = [];
     }
 
     function describeEl(el) {
@@ -2641,6 +2742,7 @@
         </div>
         <div class="__dc_pos_hint">
           <kbd>↑↓←→</kbd> 1px · <kbd>Shift+方向</kbd> 10px · <kbd>R</kbd> 重置 · <kbd>Esc</kbd> 退出
+          <br><kbd>🖱 按住元素拖动</kbd> 大范围快速移动
         </div>
       `;
       document.body.appendChild(popover);
@@ -2756,7 +2858,1649 @@
       console.log("[saver] ElementPositioner v1.11.4 ready (Cmd+长按300ms 激活)");
     }
 
-    return { init, deselect: deselectElement };
+    return { init, select: selectElement, deselect: deselectElement };
+  })();
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // BlockReorderer v1.13.x：段落级拖拽重排（鼠标悬停 → ⠿ 拖把手 → 拖到目标位置）
+  //   触发：鼠标悬停在 contenteditable 内的块级元素（p/h1-h6/blockquote/pre/ul/ol/li/table/figure/hr/div）
+  //         → 块左外侧出现 ⠿ 把手（fade-in）
+  //         → 鼠标从把手按下并移动 → 进入拖拽
+  //         → 实时显示金色 dropzone 横线（在目标块上半=插入到其前 / 下半=插入到其后）
+  //         → 松手时把节点 insertBefore 到目标位置，并 markDirty 触发自动快照
+  //   不冲突：
+  //         - 与 ElementPositioner（Cmd+长按）共存：本模块只在把手 mousedown 触发拖动
+  //         - 与文字编辑共存：把手在元素左外侧，不占用文字区域
+  //         - 与图片拖拽共存：BLOCK_TAGS 不含 IMG，IMG 仍走 ImageEditor 自己的拖拽
+  // ─────────────────────────────────────────────────────────────────────────
+  const BlockReorderer = (function () {
+    const STYLE_ID = "__dc_block_reorder_styles";
+    const STYLES = `
+      .__dc_block_handle {
+        position: absolute;
+        width: 22px; height: 26px;
+        display: flex; align-items: center; justify-content: center;
+        border-radius: 5px;
+        cursor: grab;
+        color: #999;
+        font-size: 16px;
+        line-height: 1;
+        background: rgba(255,255,255,0.96);
+        border: 1px solid #d8c896;
+        z-index: 2147483636;
+        user-select: none;
+        opacity: 0;
+        transition: opacity 0.12s, background 0.12s, color 0.12s, transform 0.12s, box-shadow 0.12s;
+        pointer-events: auto;
+        font-family: -apple-system, system-ui, sans-serif;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+      }
+      /* 把手左侧的"虚拟扩展热区"——让鼠标从段落到把手途中不脱离触发范围 */
+      .__dc_block_handle::before {
+        content: "";
+        position: absolute;
+        left: -8px; right: -2px; top: -4px; bottom: -4px;
+        background: transparent;
+      }
+      .__dc_block_handle.__dc_visible { opacity: 1; }
+      .__dc_block_handle:hover {
+        background: #FCF6E2;
+        color: #C9A961;
+        transform: scale(1.08);
+        box-shadow: 0 2px 6px rgba(201,169,97,0.3);
+      }
+      .__dc_block_handle:active { cursor: grabbing; }
+      .__dc_block_dropzone {
+        position: absolute;
+        height: 4px;
+        background: linear-gradient(90deg, transparent, #C9A961, transparent);
+        z-index: 2147483637;
+        pointer-events: none;
+        border-radius: 2px;
+        animation: __dc_dropzone_pulse 0.6s ease-in-out infinite alternate;
+      }
+      .__dc_block_ghost {
+        position: fixed;
+        pointer-events: none;
+        z-index: 2147483640;
+        opacity: 0.78;
+        background: white;
+        border: 1px dashed #C9A961;
+        padding: 4px 10px;
+        max-width: 480px;
+        max-height: 60px;
+        overflow: hidden;
+        font-size: 12px;
+        color: #555;
+        border-radius: 4px;
+        box-shadow: 0 4px 14px rgba(0,0,0,0.16);
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      /* 鼠标 hover 在段落 / 把手上时，给段落加左侧高亮提示，让"哪段会被拖"一目了然 */
+      .__dc_block_hover_hint {
+        position: absolute;
+        width: 3px;
+        background: #C9A961;
+        border-radius: 2px;
+        z-index: 2147483635;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.12s;
+      }
+      .__dc_block_hover_hint.__dc_visible { opacity: 0.55; }
+      body.__dc_block_dragging,
+      body.__dc_block_dragging * { cursor: grabbing !important; user-select: none !important; }
+    `;
+
+    // 哪些标签视为可重排的"块"
+    const BLOCK_TAGS = new Set([
+      "P", "H1", "H2", "H3", "H4", "H5", "H6",
+      "BLOCKQUOTE", "PRE", "UL", "OL", "LI",
+      "TABLE", "HR", "FIGURE", "DETAILS",
+      "DIV", "SECTION", "ARTICLE", "ASIDE",
+    ]);
+
+    // 不要把"contenteditable 根本身"或"工具栏内的元素"当成可拖动块
+    const TOOLBAR_SELECTOR =
+      "#__dc_toolbar, #__dc_pos_popover, #__dc_block_popover, #__dc_img_popover, #__dc_color_palette, #__dc_toast, .__dc_block_handle, .__dc_block_dropzone, .__dc_block_ghost";
+
+    let handle = null;
+    let hoverHint = null;     // 段落左侧高亮竖线
+    let hoverEl = null;
+    let hideTimer = null;     // 离开块后延时隐藏的计时器
+    let dragging = false;
+    let dragGhost = null;
+    let currentDropzone = null;
+    let dropTarget = null;
+    let dropPosition = null; // 'before' | 'after'
+
+    function injectStyles() {
+      if (document.getElementById(STYLE_ID)) return;
+      const s = document.createElement("style");
+      s.id = STYLE_ID;
+      s.textContent = STYLES;
+      document.head.appendChild(s);
+    }
+
+    function isInsideEditable(el) {
+      if (!el || el.nodeType !== 1) return false;
+      let cur = el;
+      while (cur && cur !== document) {
+        if (cur.isContentEditable) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+
+    function isEditableRoot(el) {
+      if (!el || el.nodeType !== 1) return false;
+      if (!el.isContentEditable) return false;
+      let p = el.parentElement;
+      while (p) {
+        if (p.isContentEditable) return false;
+        p = p.parentElement;
+      }
+      return true;
+    }
+
+    function isDraggableBlock(el) {
+      if (!el || el.nodeType !== 1) return false;
+      if (!BLOCK_TAGS.has(el.tagName)) return false;
+      if (!isInsideEditable(el)) return false;
+      if (el.closest && el.closest(TOOLBAR_SELECTOR)) return false;
+      if (isEditableRoot(el)) return false;
+      return true;
+    }
+
+    function findBlockFromTarget(target) {
+      let cur = target;
+      while (cur && cur !== document.body) {
+        if (cur.nodeType === 1 && isDraggableBlock(cur)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    }
+
+    function ensureHandle() {
+      if (handle && handle.isConnected) return handle;
+      handle = document.createElement("div");
+      handle.className = "__dc_block_handle";
+      handle.innerHTML = "⠿";
+      handle.title = "拖动重排此段（按住拖到目标位置）";
+      handle.addEventListener("mousedown", onHandleMouseDown, true);
+      // 鼠标进入把手时，立刻取消任何 pending 隐藏，并保持当前 hoverEl
+      handle.addEventListener("mouseenter", () => {
+        cancelHide();
+        // 如果 hoverEl 因为路径上的"空白"被清掉了，从 handle 自己存的引用恢复
+        if (!hoverEl && handle.__dc_block_target && handle.__dc_block_target.isConnected) {
+          hoverEl = handle.__dc_block_target;
+        }
+      });
+      handle.addEventListener("mouseleave", () => {
+        scheduleHide();
+      });
+      document.body.appendChild(handle);
+      return handle;
+    }
+
+    function ensureHoverHint() {
+      if (hoverHint && hoverHint.isConnected) return hoverHint;
+      hoverHint = document.createElement("div");
+      hoverHint.className = "__dc_block_hover_hint";
+      document.body.appendChild(hoverHint);
+      return hoverHint;
+    }
+
+    function showHandle(el) {
+      cancelHide();
+      ensureHandle();
+      ensureHoverHint();
+      const r = el.getBoundingClientRect();
+      // 把手紧贴段落左侧（gap 6px），更易找到
+      handle.style.left = (window.scrollX + r.left - 28) + "px";
+      const top = r.top + Math.max(0, Math.min(8, (r.height - 26) / 2));
+      handle.style.top = (window.scrollY + top) + "px";
+      handle.classList.add("__dc_visible");
+      handle.__dc_block_target = el;
+
+      // 段落左侧的细竖线提示
+      hoverHint.style.left = (window.scrollX + r.left - 8) + "px";
+      hoverHint.style.top = (window.scrollY + r.top + 2) + "px";
+      hoverHint.style.height = Math.max(12, r.height - 4) + "px";
+      hoverHint.classList.add("__dc_visible");
+
+      hoverEl = el;
+    }
+
+    function hideHandleNow() {
+      if (handle) handle.classList.remove("__dc_visible");
+      if (hoverHint) hoverHint.classList.remove("__dc_visible");
+      hoverEl = null;
+    }
+
+    function cancelHide() {
+      if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+    }
+
+    function scheduleHide() {
+      cancelHide();
+      // 延时 220ms 才真正隐藏，期间如果鼠标进了把手或新的块会被取消
+      hideTimer = setTimeout(() => {
+        hideHandleNow();
+        hideTimer = null;
+      }, 220);
+    }
+
+    function clearDropzone() {
+      if (currentDropzone) {
+        try { currentDropzone.remove(); } catch (_) {}
+        currentDropzone = null;
+      }
+      dropTarget = null;
+      dropPosition = null;
+    }
+
+    function onHandleMouseDown(e) {
+      if (e.button !== 0) return;
+      // 兜底：如果 hoverEl 因为鼠标穿过空白被清空了，从把手自己存的引用恢复
+      const blockEl = (hoverEl && hoverEl.isConnected)
+        ? hoverEl
+        : (handle && handle.__dc_block_target && handle.__dc_block_target.isConnected
+            ? handle.__dc_block_target : null);
+      if (!blockEl) {
+        console.warn("[BlockReorderer] mousedown but no block target");
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      startDrag(e, blockEl);
+    }
+
+    function startDrag(e, blockEl) {
+      dragging = true;
+      document.body.classList.add("__dc_block_dragging");
+      // 拖动期间让把手不阻挡 hit-testing（不然鼠标移过原把手位置时会找不到目标块）
+      if (handle) handle.style.pointerEvents = "none";
+
+      // 创建 ghost：取段首约 80 字
+      dragGhost = document.createElement("div");
+      dragGhost.className = "__dc_block_ghost";
+      const text = (blockEl.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
+      dragGhost.textContent = text || `[${blockEl.tagName.toLowerCase()}]`;
+      document.body.appendChild(dragGhost);
+      moveGhost(e.clientX, e.clientY);
+      console.log("[BlockReorderer] start dragging", blockEl.tagName, text.slice(0, 30));
+
+      function onMove(ev) {
+        moveGhost(ev.clientX, ev.clientY);
+        updateDropzone(ev.clientX, ev.clientY, blockEl);
+      }
+      function onUp(ev) {
+        document.removeEventListener("mousemove", onMove, true);
+        document.removeEventListener("mouseup", onUp, true);
+        document.body.classList.remove("__dc_block_dragging");
+
+        // 先移除 ghost / dropzone，免得它们影响 elementFromPoint 命中
+        if (dragGhost) { try { dragGhost.remove(); } catch (_) {} dragGhost = null; }
+        if (currentDropzone) { try { currentDropzone.remove(); } catch (_) {} currentDropzone = null; }
+
+        // 关键：用 mouseup 当下坐标重新计算目标，避免松手前最后一次 mousemove
+        // 扫过空白处把 dropTarget 清成 null 导致"看到指示但没移动"
+        let finalTarget = null;
+        let finalPos = null;
+        const elAtPoint = document.elementFromPoint(ev.clientX, ev.clientY);
+        if (elAtPoint) {
+          const t = findBlockFromTarget(elAtPoint);
+          if (t && t !== blockEl && !blockEl.contains(t)) {
+            const r = t.getBoundingClientRect();
+            finalTarget = t;
+            finalPos = ev.clientY < r.top + r.height / 2 ? "before" : "after";
+          }
+        }
+        // 兜底：如果当下点不在任何块上，但拖动过程中曾经定位过有效目标，沿用之
+        if (!finalTarget && dropTarget && dropTarget !== blockEl
+            && dropTarget.isConnected && !blockEl.contains(dropTarget)) {
+          finalTarget = dropTarget;
+          finalPos = dropPosition;
+        }
+
+        let moved = false;
+        if (finalTarget && finalTarget.parentNode) {
+          const parent = finalTarget.parentNode;
+          try {
+            if (finalPos === "before") parent.insertBefore(blockEl, finalTarget);
+            else parent.insertBefore(blockEl, finalTarget.nextSibling);
+            moved = true;
+          } catch (err) {
+            console.warn("[BlockReorderer] insertBefore failed", err);
+          }
+        }
+
+        // 清理状态
+        dropTarget = null;
+        dropPosition = null;
+        dragging = false;
+        // 还原把手 pointer-events
+        if (handle) handle.style.pointerEvents = "";
+
+        console.log("[BlockReorderer] drop result:", {
+          moved,
+          target: finalTarget && finalTarget.tagName,
+          pos: finalPos,
+          mouseY: ev.clientY,
+        });
+
+        if (moved) {
+          try { markDirty && markDirty(); } catch (_) {}
+          try { toast && toast("已移动到新位置"); } catch (_) {}
+          // 拖完后把把手重新贴到刚移动的元素上
+          showHandle(blockEl);
+        } else {
+          try { toast && toast("未识别到目标位置（请松手时鼠标停在另一段上）"); } catch (_) {}
+        }
+      }
+      document.addEventListener("mousemove", onMove, true);
+      document.addEventListener("mouseup", onUp, true);
+    }
+
+    function moveGhost(x, y) {
+      if (!dragGhost) return;
+      dragGhost.style.left = (x + 14) + "px";
+      dragGhost.style.top = (y + 10) + "px";
+    }
+
+    function updateDropzone(x, y, draggedBlock) {
+      // 找鼠标悬停的元素 → 向上找最近可拖动块
+      const elAtPoint = document.elementFromPoint(x, y);
+      if (!elAtPoint) { clearDropzone(); return; }
+      const target = findBlockFromTarget(elAtPoint);
+      if (!target || target === draggedBlock || draggedBlock.contains(target)) {
+        clearDropzone();
+        return;
+      }
+      const r = target.getBoundingClientRect();
+      const isTopHalf = y < r.top + r.height / 2;
+      const newPos = isTopHalf ? "before" : "after";
+      if (dropTarget === target && dropPosition === newPos) return;
+
+      clearDropzone();
+      currentDropzone = document.createElement("div");
+      currentDropzone.className = "__dc_block_dropzone";
+      currentDropzone.style.left = (window.scrollX + r.left) + "px";
+      currentDropzone.style.width = r.width + "px";
+      currentDropzone.style.top = (window.scrollY + (isTopHalf ? r.top - 2 : r.bottom - 2)) + "px";
+      document.body.appendChild(currentDropzone);
+      dropTarget = target;
+      dropPosition = newPos;
+    }
+
+    let mouseMoveTimer = null;
+    function onDocMouseMove(e) {
+      if (dragging) return;
+      // 鼠标在把手上：保持显示（依赖 handle 自己的 mouseenter/mouseleave 事件做精确控制）
+      if (handle && (e.target === handle || (handle.contains && handle.contains(e.target)))) {
+        cancelHide();
+        return;
+      }
+      // 节流：每 30ms 检测一次
+      if (mouseMoveTimer) return;
+      mouseMoveTimer = setTimeout(() => { mouseMoveTimer = null; }, 30);
+
+      const block = findBlockFromTarget(e.target);
+      if (block) {
+        if (block !== hoverEl) showHandle(block);
+        else cancelHide();
+        return;
+      }
+      // 不在任何块上 —— 但如果鼠标当前在把手附近的"通道"里（块到把手中间的水平间隙），延迟隐藏
+      // 用当前 hoverEl 的 rect 推断鼠标是不是正"在去把手的路上"
+      if (hoverEl && hoverEl.isConnected) {
+        const r = hoverEl.getBoundingClientRect();
+        // 通道：把手位置（块左 -28）到块左缘 之间，竖直方向放宽 12px 容差
+        const inCorridor =
+          e.clientX >= r.left - 36 && e.clientX <= r.left + 4 &&
+          e.clientY >= r.top - 12 && e.clientY <= r.bottom + 12;
+        if (inCorridor) {
+          cancelHide();
+          return;
+        }
+      }
+      // 真的离开了 → 启动延时隐藏（不立刻消失，给鼠标移动到把手留时间）
+      if (hoverEl) scheduleHide();
+    }
+
+    function init() {
+      injectStyles();
+      document.addEventListener("mousemove", onDocMouseMove, true);
+      // 滚动时已显示的把手要跟着块移动
+      document.addEventListener("scroll", () => {
+        if (hoverEl && hoverEl.isConnected) showHandle(hoverEl);
+      }, true);
+      window.addEventListener("resize", () => {
+        if (hoverEl && hoverEl.isConnected) showHandle(hoverEl);
+      });
+      console.log("[saver] BlockReorderer ready (悬停文字段 → 左侧⠿ → 拖到目标位置)");
+    }
+
+    return { init };
+  })();
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // ShapeEditor v1.13.x：形状编辑（双击 SVG 图形 / HTML 装饰盒 → 弹面板改色与尺寸）
+  //   触发：dblclick 任意形状元素（自动向上找最近形状）
+  //   覆盖：
+  //     SVG 图形：<circle> <rect> <ellipse> <line> <polyline> <polygon> <path> <svg>
+  //     HTML 装饰盒：<div> <span> <aside> <figure> <section> 等，且看起来是色块
+  //                  （有显式 background / border / border-radius 之一，文字 ≤ 50 字，尺寸 8~600px）
+  //   排除：<body>/<html>（避免误改整页背景）、工具栏自身元素
+  //   面板：填充/描边色 + 描边粗细 + 尺寸（按形状特性显示 r / rx ry / w h）+ 圆角 + 透明度
+  //   关闭：✕ / ESC / 点击面板外
+  // ─────────────────────────────────────────────────────────────────────────
+  const ShapeEditor = (function () {
+    const STYLE_ID = "__dc_shape_editor_styles";
+    const STYLES = `
+      #__dc_shape_popover {
+        position: absolute;
+        z-index: 2147483640;
+        background: #fff;
+        border: 1px solid #d8c896;
+        border-radius: 8px;
+        box-shadow: 0 6px 24px rgba(0,0,0,0.18);
+        padding: 10px 12px 12px;
+        min-width: 280px; max-width: 340px;
+        font-family: -apple-system, "PingFang SC", system-ui, sans-serif;
+        font-size: 12px;
+        color: #333;
+        user-select: none;
+      }
+      .__dc_shape_title {
+        display: flex; justify-content: space-between; align-items: center;
+        font-size: 13px; font-weight: 600; color: #c9a961;
+        margin-bottom: 8px; padding-bottom: 6px;
+        border-bottom: 1px solid #f0e8c8;
+      }
+      .__dc_shape_close {
+        cursor: pointer; color: #999; padding: 0 6px;
+        font-size: 18px; line-height: 1; border-radius: 3px;
+      }
+      .__dc_shape_close:hover { color: #c9a961; background: #fcf6e2; }
+      /* 顶部操作按钮（移动等） */
+      .__dc_shape_actions {
+        display: flex; gap: 6px; margin: 6px 0 8px;
+        padding-bottom: 8px; border-bottom: 1px solid #f0e8c8;
+      }
+      .__dc_shape_action_btn {
+        flex: 1;
+        background: #FCF6E2;
+        color: #C9A961;
+        border: 1px solid #d8c896;
+        border-radius: 4px;
+        padding: 5px 10px;
+        font-size: 12px;
+        cursor: pointer;
+        font-family: inherit;
+      }
+      .__dc_shape_action_btn:hover { background: #F8EDC0; }
+      .__dc_shape_row {
+        display: flex; align-items: center; margin-bottom: 7px; gap: 6px;
+      }
+      .__dc_shape_label { width: 56px; color: #666; font-size: 12px; flex-shrink: 0; }
+      .__dc_shape_color_swatch {
+        width: 22px; height: 22px; border-radius: 4px; border: 1px solid #ddd;
+        cursor: pointer; flex-shrink: 0;
+        background-image:
+          linear-gradient(45deg, #ddd 25%, transparent 25%, transparent 75%, #ddd 75%, #ddd),
+          linear-gradient(45deg, #ddd 25%, transparent 25%, transparent 75%, #ddd 75%, #ddd);
+        background-size: 8px 8px; background-position: 0 0, 4px 4px;
+        position: relative;
+      }
+      .__dc_shape_color_swatch::after {
+        content: ""; position: absolute; inset: 0; border-radius: 3px;
+        background-color: var(--swatch, transparent);
+      }
+      .__dc_shape_color_input {
+        flex: 1; min-width: 80px; padding: 4px 6px; border: 1px solid #ddd;
+        border-radius: 3px; font-family: monospace; font-size: 11px;
+      }
+      .__dc_shape_no_color {
+        width: 22px; height: 22px; border-radius: 3px; border: 1px solid #ddd;
+        cursor: pointer; display: flex; align-items: center; justify-content: center;
+        font-size: 10px; color: #999; background: white; flex-shrink: 0;
+      }
+      .__dc_shape_no_color:hover { background: #f8f8f8; color: #c9a961; }
+      .__dc_shape_num_input {
+        width: 56px; padding: 4px 6px; border: 1px solid #ddd; border-radius: 3px;
+        font-size: 12px; text-align: right; flex-shrink: 0;
+      }
+      .__dc_shape_reset_btn {
+        width: 22px; height: 22px; border-radius: 3px; border: 1px solid #ddd;
+        cursor: pointer; display: flex; align-items: center; justify-content: center;
+        font-size: 12px; color: #999; background: white; flex-shrink: 0;
+        font-family: inherit;
+      }
+      .__dc_shape_reset_btn:hover { background: #fcf6e2; color: #c9a961; border-color: #d8c896; }
+      .__dc_shape_slider { flex: 1; min-width: 60px; }
+      .__dc_shape_palette {
+        position: absolute; background: white; padding: 8px;
+        border: 1px solid #d8c896; border-radius: 6px;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.18);
+        display: grid; grid-template-columns: repeat(7, 22px);
+        gap: 4px; z-index: 2147483641;
+      }
+      .__dc_shape_palette_color {
+        width: 22px; height: 22px; border-radius: 3px; cursor: pointer;
+        border: 1px solid rgba(0,0,0,0.1);
+        transition: transform 0.1s;
+      }
+      .__dc_shape_palette_color:hover { transform: scale(1.18); }
+      .__dc_shape_palette input[type="color"] {
+        grid-column: span 7; width: 100%; height: 28px; border: none;
+        cursor: pointer; margin-top: 4px; padding: 0;
+      }
+      /* 选中形状时的高亮轮廓 */
+      .__dc_shape_selected_outline {
+        outline: 2px dashed #c9a961 !important;
+        outline-offset: 2px !important;
+      }
+    `;
+
+    const PRESET_COLORS = [
+      "#000000", "#FFFFFF", "#666666", "#C9A961", "#E0BB72", "#F0C14B", "#FFC107",
+      "#F44336", "#E91E63", "#9C27B0", "#673AB7", "#3F51B5", "#2196F3", "#03A9F4",
+      "#00BCD4", "#009688", "#4CAF50", "#8BC34A", "#CDDC39", "#FF9800", "#FF5722",
+    ];
+
+    const SVG_FIG_TAGS = new Set(["circle","rect","ellipse","line","polyline","polygon","path"]);
+    // 黑名单：明显不可能是形状的标签（替换之前过窄的白名单，让 button/a/li/label/strong 等胶囊标签也能被识别）
+    const NON_SHAPE_TAGS = new Set([
+      "body", "html", "head", "script", "style", "noscript", "title", "meta", "link",
+      "iframe", "video", "audio", "canvas", "object", "embed",
+      "textarea", "input", "select", "option", "form",
+      "table", "tbody", "thead", "tfoot", "tr", "td", "th", "caption", "colgroup", "col",
+      "br", "hr",
+    ]);
+    const TOOLBAR_SELECTOR =
+      "#__dc_toolbar, #__dc_pos_popover, #__dc_block_popover, #__dc_img_popover, #__dc_color_palette, #__dc_shape_popover, .__dc_shape_palette, .__dc_block_handle, .__dc_block_dropzone, .__dc_block_ghost, .__dc_block_hover_hint, #__dc_fm_toolbar, .__dc_fm_ghost, .__dc_fm_caret_line";
+
+    let popover = null;
+    let currentEl = null;
+    let outsideClickHandler = null;
+
+    function injectStyles() {
+      if (document.getElementById(STYLE_ID)) return;
+      const s = document.createElement("style");
+      s.id = STYLE_ID;
+      s.textContent = STYLES;
+      document.head.appendChild(s);
+    }
+
+    function isSvgFig(el) {
+      return SVG_FIG_TAGS.has(el.tagName.toLowerCase());
+    }
+    function isSvgRoot(el) {
+      return el.tagName.toLowerCase() === "svg";
+    }
+
+    function isShape(el) {
+      if (!el || el.nodeType !== 1) return false;
+      const tag = el.tagName.toLowerCase();
+      // 排除整页/不可能是形状的标签
+      if (NON_SHAPE_TAGS.has(tag)) return false;
+      // 排除工具栏自身
+      if (el.closest && el.closest(TOOLBAR_SELECTOR)) return false;
+      // 排除图片（让 ImageEditor 处理）
+      if (tag === "img") return false;
+
+      // SVG 形状（含 svg 根，可调整 svg 自身宽高）
+      if (isSvgFig(el) || isSvgRoot(el)) return true;
+
+      // HTML 装饰盒：只看视觉特征，不限标签——button/a/li/label/strong/mark 等都能被识别
+      if (!(el instanceof HTMLElement)) return false;
+      // 排除可编辑根（避免把整个 body 当形状）
+      if (el.isContentEditable) {
+        let p = el.parentElement;
+        let isRoot = true;
+        while (p) { if (p.isContentEditable) { isRoot = false; break; } p = p.parentElement; }
+        if (isRoot) return false;
+      }
+
+      const cs = getComputedStyle(el);
+      const text = (el.textContent || "").trim();
+      const rect = el.getBoundingClientRect();
+
+      const bg = cs.backgroundColor;
+      const hasBg = bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent";
+      // 各向边框任一 ≥ 1px 都算（左侧装饰竖条 / 右下侧描边都能识别）
+      const hasBorder = parseFloat(cs.borderTopWidth) >= 1
+                       || parseFloat(cs.borderRightWidth) >= 1
+                       || parseFloat(cs.borderBottomWidth) >= 1
+                       || parseFloat(cs.borderLeftWidth) >= 1;
+      // 各角圆角任一 > 0 都算
+      const hasRadius = parseFloat(cs.borderTopLeftRadius) > 0
+                       || parseFloat(cs.borderTopRightRadius) > 0
+                       || parseFloat(cs.borderBottomLeftRadius) > 0
+                       || parseFloat(cs.borderBottomRightRadius) > 0;
+      const hasShadow = cs.boxShadow && cs.boxShadow !== "none";
+      // 渐变背景也算（background-image: linear-gradient / radial-gradient）
+      const bgImage = cs.backgroundImage;
+      const hasGradient = bgImage && (bgImage.includes("gradient") || bgImage.includes("linear-") || bgImage.includes("radial-"));
+
+      // 必须有装饰特征之一
+      if (!hasBg && !hasBorder && !hasRadius && !hasShadow && !hasGradient) return false;
+      // 文字过多 → 是大段正文，不是装饰区域（800 字够覆盖一般"区域容器"，不至于命中整页 wrapper）
+      if (text.length > 800) return false;
+      // 尺寸限制：放宽到 2400×1800 覆盖大区域容器
+      if (rect.width < 6 || rect.height < 6) return false;
+      if (rect.width > 2400 || rect.height > 1800) return false;
+      // 排除"几乎填满 viewport"的元素（多半是页面 wrapper）
+      const vw = window.innerWidth, vh = window.innerHeight;
+      if (rect.width > vw * 0.95 && rect.height > vh * 0.85) return false;
+
+      return true;
+    }
+
+    // —— 属性读写 ——
+    function getSvgFill(el) {
+      const a = el.getAttribute("fill");
+      if (a !== null) return a;
+      return getComputedStyle(el).fill || "";
+    }
+    function setSvgFill(el, v) {
+      if (!v || v === "none" || v === "transparent") el.setAttribute("fill", "none");
+      else el.setAttribute("fill", v);
+    }
+    function getSvgStroke(el) {
+      const a = el.getAttribute("stroke");
+      if (a !== null) return a;
+      return getComputedStyle(el).stroke || "";
+    }
+    function setSvgStroke(el, v) {
+      if (!v || v === "none" || v === "transparent") el.setAttribute("stroke", "none");
+      else el.setAttribute("stroke", v);
+    }
+    function getSvgStrokeW(el) {
+      const a = el.getAttribute("stroke-width");
+      if (a !== null) return parseFloat(a) || 0;
+      return parseFloat(getComputedStyle(el).strokeWidth) || 0;
+    }
+    function getSvgOpacity(el) {
+      const a = el.getAttribute("opacity");
+      if (a !== null) return parseFloat(a) || 0;
+      return parseFloat(getComputedStyle(el).opacity) || 1;
+    }
+
+    // —— 颜色规范化（rgb 转 hex 方便显示） ——
+    function rgbToHex(rgb) {
+      if (!rgb || rgb === "none" || rgb === "transparent") return "";
+      if (rgb.startsWith("#")) return rgb;
+      const m = rgb.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+      if (!m) return rgb;
+      const h = (n) => Number(n).toString(16).padStart(2, "0");
+      return "#" + h(m[1]) + h(m[2]) + h(m[3]);
+    }
+
+    function applyColor(prop, color) {
+      if (!currentEl) return;
+      const svgFig = isSvgFig(currentEl);
+      if (prop === "fill") {
+        if (svgFig) setSvgFill(currentEl, color);
+        else if (currentEl instanceof HTMLElement) {
+          currentEl.style.backgroundColor = (color && color !== "none") ? color : "transparent";
+        }
+      } else if (prop === "stroke") {
+        if (svgFig) setSvgStroke(currentEl, color);
+        else if (currentEl instanceof HTMLElement) {
+          if (color && color !== "none") {
+            if (parseFloat(getComputedStyle(currentEl).borderTopWidth) === 0) {
+              currentEl.style.borderWidth = "1px";
+              currentEl.style.borderStyle = "solid";
+            }
+            currentEl.style.borderColor = color;
+          } else {
+            currentEl.style.borderColor = "transparent";
+          }
+        }
+      }
+      try { markDirty && markDirty(); } catch (_) {}
+    }
+
+    function applyNumeric(prop, val) {
+      if (!currentEl) return;
+      const tag = currentEl.tagName.toLowerCase();
+      const svgFig = isSvgFig(currentEl);
+      const svgRoot = isSvgRoot(currentEl);
+      const v = String(val);
+
+      if (prop === "strokeWidth") {
+        if (svgFig) currentEl.setAttribute("stroke-width", v);
+        else if (currentEl instanceof HTMLElement) {
+          currentEl.style.borderWidth = v + "px";
+          if (!currentEl.style.borderStyle) currentEl.style.borderStyle = "solid";
+        }
+      } else if (prop === "opacity") {
+        if (svgFig || svgRoot) currentEl.setAttribute("opacity", v);
+        else if (currentEl instanceof HTMLElement) currentEl.style.opacity = v;
+      } else if (prop === "borderRadius") {
+        if (currentEl instanceof HTMLElement) currentEl.style.borderRadius = v + "px";
+      } else if (prop === "width") {
+        if (tag === "rect" || tag === "svg") currentEl.setAttribute("width", v);
+        else if (currentEl instanceof HTMLElement) {
+          ensureSizableDisplay(currentEl);
+          currentEl.style.width = v + "px";
+        }
+      } else if (prop === "height") {
+        if (tag === "rect" || tag === "svg") currentEl.setAttribute("height", v);
+        else if (currentEl instanceof HTMLElement) {
+          ensureSizableDisplay(currentEl);
+          currentEl.style.height = v + "px";
+          // 子元素可能撑开父级，导致缩小 height 看不到效果——只在用户首次手动改 height 时
+          // 自动加 overflow:hidden（如果原本没设），让缩小立即可见。可通过"↻ 重置高"清掉
+          if (!currentEl.style.overflow && !currentEl.dataset.dcOverflowSet) {
+            currentEl.style.overflow = "hidden";
+            currentEl.dataset.dcOverflowSet = "1";
+          }
+        }
+      } else if (prop === "r") {
+        currentEl.setAttribute("r", v);
+      } else if (prop === "rx") {
+        if (tag === "rect" || tag === "ellipse") currentEl.setAttribute("rx", v);
+      } else if (prop === "ry") {
+        if (tag === "rect" || tag === "ellipse") currentEl.setAttribute("ry", v);
+      }
+      try { markDirty && markDirty(); } catch (_) {}
+    }
+
+    // 让元素能响应 width/height（inline 元素 width/height 默认无效，转 inline-block 修正）
+    function ensureSizableDisplay(el) {
+      const cs = getComputedStyle(el);
+      if (cs.display === "inline") {
+        el.style.display = "inline-block";
+      }
+    }
+
+    // 清除尺寸：用户点 ↻ 时把 width 或 height 清成 auto，恢复自适应
+    function resetSize(prop) {
+      if (!currentEl || !(currentEl instanceof HTMLElement)) {
+        // SVG 走 attribute 移除
+        if (currentEl && (isSvgFig(currentEl) || isSvgRoot(currentEl))) {
+          if (prop === "width" || prop === "height" || prop === "r" || prop === "rx" || prop === "ry") {
+            try { currentEl.removeAttribute(prop === "r" ? "r" : prop); } catch (_) {}
+          }
+        }
+        return;
+      }
+      if (prop === "width") {
+        currentEl.style.width = "";
+      } else if (prop === "height") {
+        currentEl.style.height = "";
+        // 还原 overflow（如果是我们自动加的）
+        if (currentEl.dataset.dcOverflowSet) {
+          currentEl.style.overflow = "";
+          delete currentEl.dataset.dcOverflowSet;
+        }
+      }
+      try { markDirty && markDirty(); } catch (_) {}
+    }
+
+    // —— 渲染面板 ——
+    function buildPopoverHTML() {
+      const tag = currentEl.tagName.toLowerCase();
+      const svgFig = isSvgFig(currentEl);
+      const svgRoot = isSvgRoot(currentEl);
+      const isHtml = (currentEl instanceof HTMLElement) && !svgFig && !svgRoot;
+
+      let html = `<div class="__dc_shape_title">
+        <span>🎨 形状编辑 · &lt;${tag}&gt;</span>
+        <span class="__dc_shape_close" title="关闭 (ESC)">×</span>
+      </div>
+      <div class="__dc_shape_actions">
+        <button type="button" class="__dc_shape_action_btn __dc_shape_move" title="切换到位置微调（方向键 / X-Y 数字精确移动此形状）">📐 移动</button>
+      </div>`;
+
+      // 填充色
+      const fillRaw = svgFig ? getSvgFill(currentEl)
+                    : (isHtml ? getComputedStyle(currentEl).backgroundColor : "");
+      const fillDisp = rgbToHex(fillRaw) || fillRaw || "";
+      if (svgFig || isHtml) {
+        const fillLabel = svgFig ? "填充" : "背景";
+        html += `<div class="__dc_shape_row">
+          <span class="__dc_shape_label">${fillLabel}</span>
+          <div class="__dc_shape_color_swatch" data-prop="fill" style="--swatch:${fillRaw && fillRaw !== 'none' ? fillRaw : 'transparent'}"></div>
+          <input class="__dc_shape_color_input" data-prop="fill" type="text" value="${fillDisp}" placeholder="#color / none">
+          <div class="__dc_shape_no_color" data-prop="fill" title="无填充">∅</div>
+        </div>`;
+      }
+
+      // 描边色 + 粗细
+      if (svgFig || isHtml) {
+        const strokeRaw = svgFig ? getSvgStroke(currentEl)
+                        : getComputedStyle(currentEl).borderTopColor;
+        const strokeDisp = rgbToHex(strokeRaw) || strokeRaw || "";
+        const sw = svgFig ? getSvgStrokeW(currentEl)
+                  : (parseFloat(getComputedStyle(currentEl).borderTopWidth) || 0);
+        html += `<div class="__dc_shape_row">
+          <span class="__dc_shape_label">${svgFig ? '描边' : '边框'}</span>
+          <div class="__dc_shape_color_swatch" data-prop="stroke" style="--swatch:${strokeRaw && strokeRaw !== 'none' ? strokeRaw : 'transparent'}"></div>
+          <input class="__dc_shape_color_input" data-prop="stroke" type="text" value="${strokeDisp}" placeholder="#color / none">
+          <div class="__dc_shape_no_color" data-prop="stroke" title="无描边">∅</div>
+        </div>
+        <div class="__dc_shape_row">
+          <span class="__dc_shape_label">${svgFig ? '描边粗' : '边框粗'}</span>
+          <input class="__dc_shape_slider" data-prop="strokeWidth" type="range" min="0" max="20" step="0.5" value="${sw}">
+          <input class="__dc_shape_num_input" data-prop="strokeWidth" type="number" min="0" max="20" step="0.5" value="${sw}">
+        </div>`;
+      }
+
+      // 尺寸（按形状特性）
+      if (tag === "circle") {
+        const r = parseFloat(currentEl.getAttribute("r")) || 0;
+        html += `<div class="__dc_shape_row">
+          <span class="__dc_shape_label">半径 r</span>
+          <input class="__dc_shape_slider" data-prop="r" type="range" min="0" max="500" value="${r}">
+          <input class="__dc_shape_num_input" data-prop="r" type="number" min="0" value="${r}">
+        </div>`;
+      } else if (tag === "rect") {
+        const w = parseFloat(currentEl.getAttribute("width")) || 0;
+        const h = parseFloat(currentEl.getAttribute("height")) || 0;
+        const rx = parseFloat(currentEl.getAttribute("rx")) || 0;
+        html += `<div class="__dc_shape_row">
+          <span class="__dc_shape_label">宽 W</span>
+          <input class="__dc_shape_num_input" data-prop="width" type="number" min="0" value="${w}">
+          <span class="__dc_shape_label" style="width:auto">高 H</span>
+          <input class="__dc_shape_num_input" data-prop="height" type="number" min="0" value="${h}">
+        </div>
+        <div class="__dc_shape_row">
+          <span class="__dc_shape_label">圆角 rx</span>
+          <input class="__dc_shape_slider" data-prop="rx" type="range" min="0" max="200" value="${rx}">
+          <input class="__dc_shape_num_input" data-prop="rx" type="number" min="0" value="${rx}">
+        </div>`;
+      } else if (tag === "ellipse") {
+        const rx = parseFloat(currentEl.getAttribute("rx")) || 0;
+        const ry = parseFloat(currentEl.getAttribute("ry")) || 0;
+        html += `<div class="__dc_shape_row">
+          <span class="__dc_shape_label">rx</span>
+          <input class="__dc_shape_num_input" data-prop="rx" type="number" min="0" value="${rx}">
+          <span class="__dc_shape_label" style="width:auto">ry</span>
+          <input class="__dc_shape_num_input" data-prop="ry" type="number" min="0" value="${ry}">
+        </div>`;
+      } else if (svgRoot || isHtml) {
+        const rect = currentEl.getBoundingClientRect();
+        const w = svgRoot ? (parseFloat(currentEl.getAttribute("width")) || Math.round(rect.width))
+                : Math.round(rect.width);
+        const h = svgRoot ? (parseFloat(currentEl.getAttribute("height")) || Math.round(rect.height))
+                : Math.round(rect.height);
+        // 宽高分两行，每行带 ↻ 重置按钮（清掉 style.width/height 让其恢复自适应）
+        html += `<div class="__dc_shape_row">
+          <span class="__dc_shape_label">宽 W</span>
+          <input class="__dc_shape_num_input" data-prop="width" type="number" min="0" value="${w}">
+          <button type="button" class="__dc_shape_reset_btn" data-reset="width" title="清除宽度限制（恢复自适应）">↻</button>
+        </div>
+        <div class="__dc_shape_row">
+          <span class="__dc_shape_label">高 H</span>
+          <input class="__dc_shape_num_input" data-prop="height" type="number" min="0" value="${h}">
+          <button type="button" class="__dc_shape_reset_btn" data-reset="height" title="清除高度限制（恢复自适应，并移除自动添加的 overflow:hidden）">↻</button>
+        </div>`;
+      }
+      // path/polyline/polygon/line：仅显示颜色和透明度（不动几何形状，太复杂）
+
+      // HTML 圆角
+      if (isHtml) {
+        const br = parseFloat(getComputedStyle(currentEl).borderTopLeftRadius) || 0;
+        html += `<div class="__dc_shape_row">
+          <span class="__dc_shape_label">圆角</span>
+          <input class="__dc_shape_slider" data-prop="borderRadius" type="range" min="0" max="200" value="${br}">
+          <input class="__dc_shape_num_input" data-prop="borderRadius" type="number" min="0" value="${br}">
+        </div>`;
+      }
+
+      // 透明度
+      const opacity = (svgFig || svgRoot) ? getSvgOpacity(currentEl)
+                    : (parseFloat(getComputedStyle(currentEl).opacity) || 1);
+      html += `<div class="__dc_shape_row">
+        <span class="__dc_shape_label">不透明</span>
+        <input class="__dc_shape_slider" data-prop="opacity" type="range" min="0" max="1" step="0.05" value="${opacity}">
+        <input class="__dc_shape_num_input" data-prop="opacity" type="number" min="0" max="1" step="0.05" value="${opacity}">
+      </div>`;
+
+      return html;
+    }
+
+    function renderPopover() {
+      if (popover) popover.remove();
+      popover = document.createElement("div");
+      popover.id = "__dc_shape_popover";
+      popover.innerHTML = buildPopoverHTML();
+      document.body.appendChild(popover);
+
+      // 定位：紧靠形状右侧；放不下就放下方
+      const rect = currentEl.getBoundingClientRect();
+      const pw = popover.offsetWidth || 300;
+      const ph = popover.offsetHeight || 200;
+      let left = window.scrollX + rect.right + 12;
+      let top = window.scrollY + rect.top;
+      if (left + pw > window.scrollX + window.innerWidth - 8) {
+        left = window.scrollX + Math.max(8, rect.left);
+        top = window.scrollY + rect.bottom + 8;
+        if (top + ph > window.scrollY + window.innerHeight - 8) {
+          top = window.scrollY + Math.max(8, rect.top - ph - 8);
+        }
+      }
+      popover.style.left = left + "px";
+      popover.style.top = top + "px";
+
+      bindEvents();
+    }
+
+    function bindEvents() {
+      popover.querySelector(".__dc_shape_close").addEventListener("click", closePopover);
+
+      // 📐 移动按钮：关闭 ShapeEditor，调用 ElementPositioner.select 切换到位置微调
+      const moveBtn = popover.querySelector(".__dc_shape_move");
+      if (moveBtn) {
+        moveBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const target = currentEl;
+          closePopover();
+          if (target && typeof ElementPositioner !== "undefined" && ElementPositioner.select) {
+            try {
+              ElementPositioner.select(target);
+              try { toast && toast("位置微调：🖱 按住元素拖 / 方向键 1px / Shift+10px / R 重置 / Esc 退出"); } catch (_) {}
+            } catch (err) {
+              console.warn("[ShapeEditor] switch to positioner failed", err);
+            }
+          }
+        });
+      }
+
+      popover.querySelectorAll(".__dc_shape_color_swatch").forEach(sw => {
+        sw.addEventListener("click", e => {
+          e.stopPropagation();
+          showPalette(sw, sw.dataset.prop);
+        });
+      });
+
+      popover.querySelectorAll(".__dc_shape_color_input").forEach(inp => {
+        inp.addEventListener("input", () => {
+          const prop = inp.dataset.prop;
+          applyColor(prop, inp.value);
+          const sw = popover.querySelector(`.__dc_shape_color_swatch[data-prop="${prop}"]`);
+          if (sw) sw.style.setProperty("--swatch", inp.value);
+        });
+      });
+
+      popover.querySelectorAll(".__dc_shape_no_color").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const prop = btn.dataset.prop;
+          applyColor(prop, "none");
+          const sw = popover.querySelector(`.__dc_shape_color_swatch[data-prop="${prop}"]`);
+          if (sw) sw.style.setProperty("--swatch", "transparent");
+          const inp = popover.querySelector(`.__dc_shape_color_input[data-prop="${prop}"]`);
+          if (inp) inp.value = "none";
+        });
+      });
+
+      popover.querySelectorAll('input[type="range"], input[type="number"]').forEach(inp => {
+        inp.addEventListener("input", () => {
+          const prop = inp.dataset.prop;
+          const val = inp.value;
+          applyNumeric(prop, val);
+          // 同步 slider/number 双向
+          popover.querySelectorAll(`input[data-prop="${prop}"]`).forEach(other => {
+            if (other !== inp && other.tagName === "INPUT" &&
+                (other.type === "range" || other.type === "number")) {
+              other.value = val;
+            }
+          });
+        });
+      });
+
+      // ↻ 重置按钮：清除某维度（width / height）的设置
+      popover.querySelectorAll(".__dc_shape_reset_btn").forEach(btn => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const prop = btn.dataset.reset;
+          resetSize(prop);
+          // 重新读取当前实际尺寸，更新输入框
+          const rect = currentEl.getBoundingClientRect();
+          const newVal = prop === "width" ? Math.round(rect.width) : Math.round(rect.height);
+          const inp = popover.querySelector(`input[data-prop="${prop}"]`);
+          if (inp) inp.value = newVal;
+          try { toast && toast(`已清除 ${prop === "width" ? "宽度" : "高度"} 限制`); } catch (_) {}
+        });
+      });
+
+      // 阻止点击面板内部触发外部关闭
+      popover.addEventListener("mousedown", e => e.stopPropagation());
+    }
+
+    function showPalette(anchor, prop) {
+      document.querySelectorAll(".__dc_shape_palette").forEach(p => p.remove());
+      const palette = document.createElement("div");
+      palette.className = "__dc_shape_palette";
+      PRESET_COLORS.forEach(c => {
+        const sq = document.createElement("div");
+        sq.className = "__dc_shape_palette_color";
+        sq.style.backgroundColor = c;
+        sq.title = c;
+        sq.addEventListener("click", (e) => {
+          e.stopPropagation();
+          applyColor(prop, c);
+          const sw = popover.querySelector(`.__dc_shape_color_swatch[data-prop="${prop}"]`);
+          if (sw) sw.style.setProperty("--swatch", c);
+          const inp = popover.querySelector(`.__dc_shape_color_input[data-prop="${prop}"]`);
+          if (inp) inp.value = c;
+          palette.remove();
+        });
+        palette.appendChild(sq);
+      });
+
+      const picker = document.createElement("input");
+      picker.type = "color";
+      picker.addEventListener("input", () => {
+        applyColor(prop, picker.value);
+        const sw = popover.querySelector(`.__dc_shape_color_swatch[data-prop="${prop}"]`);
+        if (sw) sw.style.setProperty("--swatch", picker.value);
+        const inp = popover.querySelector(`.__dc_shape_color_input[data-prop="${prop}"]`);
+        if (inp) inp.value = picker.value;
+      });
+      palette.appendChild(picker);
+
+      document.body.appendChild(palette);
+      const ar = anchor.getBoundingClientRect();
+      palette.style.left = (window.scrollX + ar.left) + "px";
+      palette.style.top = (window.scrollY + ar.bottom + 6) + "px";
+
+      const off = (e) => {
+        if (!palette.contains(e.target) && e.target !== anchor) {
+          palette.remove();
+          document.removeEventListener("mousedown", off, true);
+        }
+      };
+      setTimeout(() => document.addEventListener("mousedown", off, true), 0);
+    }
+
+    function openPopover(el) {
+      closePopover();
+      currentEl = el;
+      el.classList.add("__dc_shape_selected_outline");
+      renderPopover();
+
+      outsideClickHandler = (e) => {
+        if (popover && !popover.contains(e.target)) {
+          // 点击调色板内部不关闭
+          const pal = document.querySelector(".__dc_shape_palette");
+          if (pal && pal.contains(e.target)) return;
+          closePopover();
+        }
+      };
+      setTimeout(() => document.addEventListener("mousedown", outsideClickHandler, true), 0);
+    }
+
+    function closePopover() {
+      if (currentEl) {
+        try { currentEl.classList.remove("__dc_shape_selected_outline"); } catch (_) {}
+      }
+      if (popover) { try { popover.remove(); } catch (_) {} popover = null; }
+      document.querySelectorAll(".__dc_shape_palette").forEach(p => p.remove());
+      if (outsideClickHandler) {
+        document.removeEventListener("mousedown", outsideClickHandler, true);
+        outsideClickHandler = null;
+      }
+      currentEl = null;
+    }
+
+    function init() {
+      injectStyles();
+      // 双击命中形状 → 打开编辑面板
+      document.addEventListener("dblclick", (e) => {
+        // 找最近的形状元素（向上找）
+        let el = e.target;
+        while (el && el !== document.body) {
+          if (isShape(el)) {
+            e.preventDefault();
+            e.stopPropagation();
+            openPopover(el);
+            return;
+          }
+          el = el.parentNode;
+        }
+      }, true);
+      // ESC 关闭
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && popover) {
+          e.stopPropagation();
+          closePopover();
+        }
+      }, true);
+      console.log("[saver] ShapeEditor ready (双击 SVG 图形 / HTML 装饰盒 → 弹出编辑面板)");
+    }
+
+    return { init };
+  })();
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // FreeContentMover v1.13.x：自由选取移动（选中任意内容 → 拖到任意 caret 位置）
+  //   触发：用户用鼠标选中一段文字/HTML → 选区右下角弹出 "📦 拖到这里" 浮动按钮
+  //   拖动：按住按钮拖动 → ghost 跟随 + 鼠标位置出现 "插入光标线" 指示落点
+  //   落地：松手时把选区内容剪切到光标线位置（精确到任意词、任意段中间）
+  //   特性：
+  //     - 不限制目标必须在另一段开头/结尾，可以是某段中间、某词前后
+  //     - 用 Selection / Range API + caretRangeFromPoint，浏览器原生精度
+  //     - 跨段、跨标题选区都支持（extractContents 保留富文本结构）
+  //     - 禁止拖到自己内部（防止"自我吞噬"）
+  // ─────────────────────────────────────────────────────────────────────────
+  const FreeContentMover = (function () {
+    const STYLE_ID = "__dc_fm_styles";
+    const STYLES = `
+      #__dc_fm_toolbar {
+        position: absolute;
+        z-index: 2147483638;
+        background: #fff;
+        border: 1px solid #d8c896;
+        border-radius: 6px;
+        box-shadow: 0 4px 14px rgba(0,0,0,0.18);
+        padding: 4px;
+        font-family: -apple-system, "PingFang SC", system-ui, sans-serif;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.12s, transform 0.12s;
+        transform: translateY(4px);
+        user-select: none;
+        display: flex; gap: 4px;
+      }
+      #__dc_fm_toolbar.__dc_visible {
+        opacity: 1;
+        pointer-events: auto;
+        transform: translateY(0);
+      }
+      .__dc_fm_btn {
+        background: #FCF6E2;
+        color: #C9A961;
+        border: 1px solid #d8c896;
+        border-radius: 4px;
+        padding: 5px 10px;
+        font-size: 12px;
+        cursor: grab;
+        font-family: inherit;
+        white-space: nowrap;
+      }
+      .__dc_fm_btn:hover { background: #F8EDC0; }
+      .__dc_fm_btn:active { cursor: grabbing; }
+      .__dc_fm_btn.__dc_fm_float_btn { cursor: pointer; }
+      .__dc_fm_btn.__dc_fm_float_btn:active { cursor: pointer; }
+      .__dc_fm_ghost {
+        position: fixed;
+        pointer-events: none;
+        z-index: 2147483640;
+        opacity: 0.78;
+        background: white;
+        border: 1px dashed #C9A961;
+        padding: 4px 10px;
+        max-width: 320px;
+        max-height: 60px;
+        overflow: hidden;
+        font-size: 12px;
+        color: #555;
+        border-radius: 4px;
+        box-shadow: 0 4px 14px rgba(0,0,0,0.18);
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .__dc_fm_caret_line {
+        position: absolute;
+        width: 2px;
+        background: #C9A961;
+        z-index: 2147483639;
+        pointer-events: none;
+        animation: __dc_fm_caret_blink 0.8s ease-in-out infinite alternate;
+        box-shadow: 0 0 4px rgba(201,169,97,0.6);
+      }
+      @keyframes __dc_fm_caret_blink {
+        from { opacity: 0.5; }
+        to { opacity: 1; }
+      }
+      /* 被"浮动定位"包裹的元素：相对定位 + inline-block，让 transform 能生效 */
+      .__dc_fm_floating {
+        display: inline-block;
+        position: relative;
+        outline: 1px dashed rgba(201,169,97,0.6);
+        outline-offset: 1px;
+        border-radius: 2px;
+        transition: outline 0.15s;
+      }
+      .__dc_fm_floating:hover { outline-color: #C9A961; }
+      body.__dc_fm_dragging,
+      body.__dc_fm_dragging * {
+        cursor: grabbing !important;
+        user-select: none !important;
+      }
+    `;
+
+    let toolbar = null;
+    let dragging = false;
+    let savedRange = null;
+    let dragGhost = null;
+    let caretLine = null;
+    let selChangeTimer = null;
+
+    function injectStyles() {
+      if (document.getElementById(STYLE_ID)) return;
+      const s = document.createElement("style");
+      s.id = STYLE_ID;
+      s.textContent = STYLES;
+      document.head.appendChild(s);
+    }
+
+    function isInsideEditable(node) {
+      let cur = node && (node.nodeType === 1 ? node : node.parentElement);
+      while (cur) {
+        if (cur.isContentEditable) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+
+    function ensureToolbar() {
+      if (toolbar && toolbar.isConnected) return toolbar;
+      toolbar = document.createElement("div");
+      toolbar.id = "__dc_fm_toolbar";
+      toolbar.innerHTML =
+        '<button class="__dc_fm_btn __dc_fm_drag_btn" type="button" title="按住拖动到任意位置（鼠标松手处即落点）">📦 拖到这里</button>' +
+        '<button class="__dc_fm_btn __dc_fm_float_btn" type="button" title="把选中内容变成可像图层一样自由飘的浮动元素，用方向键/X-Y 数字精确移动">📐 浮动定位</button>';
+      // mousedown 阻止默认行为以保留选区
+      toolbar.addEventListener("mousedown", (e) => {
+        if (e.target.closest(".__dc_fm_drag_btn")) {
+          e.preventDefault();
+          e.stopPropagation();
+          startDrag(e);
+        } else if (e.target.closest(".__dc_fm_float_btn")) {
+          // 浮动定位：阻止默认避免破坏选区，setTimeout 异步触发避免和 mousedown 处理冲突
+          e.preventDefault();
+          e.stopPropagation();
+          setTimeout(enterFloatingMode, 0);
+        }
+      }, true);
+      document.body.appendChild(toolbar);
+      return toolbar;
+    }
+
+    // —— 浮动定位：把选中内容包装成 inline-block 浮动元素，调用 ElementPositioner 微调 ——
+    function enterFloatingMode() {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+        try { toast && toast("请先选中一段内容"); } catch (_) {}
+        return;
+      }
+      const range = sel.getRangeAt(0).cloneRange();
+      const text = range.toString().trim();
+      if (!text) {
+        try { toast && toast("选区为空"); } catch (_) {}
+        return;
+      }
+      if (!isInsideEditable(range.commonAncestorContainer)) {
+        try { toast && toast("选区不在可编辑区域") } catch (_) {}
+        return;
+      }
+      try {
+        // 包装成浮动元素：取出选区内容，包到 span 里，再插回原位置
+        const wrapper = document.createElement("span");
+        wrapper.className = "__dc_fm_floating";
+        wrapper.style.transform = "translate(0px, 0px)";
+        const fragment = range.extractContents();
+        wrapper.appendChild(fragment);
+        range.insertNode(wrapper);
+        // 清理选区
+        sel.removeAllRanges();
+        hideToolbar();
+        // 调用 ElementPositioner 选中此元素，弹出方向键/X-Y 浮窗
+        if (typeof ElementPositioner !== "undefined" && ElementPositioner.select) {
+          ElementPositioner.select(wrapper);
+          try { toast && toast("已转为浮动元素 · 🖱 按住拖 / 方向键 / R 重置 / Esc 退出"); } catch (_) {}
+        } else {
+          try { toast && toast("已转为浮动元素（位置微调浮窗未启用）"); } catch (_) {}
+        }
+        try { markDirty && markDirty(); } catch (_) {}
+        console.log("[FreeContentMover] entered floating mode for:", text.slice(0, 30));
+      } catch (err) {
+        console.warn("[FreeContentMover] floating mode failed", err);
+        try { toast && toast("转浮动失败：" + (err && err.message)); } catch (_) {}
+      }
+    }
+
+    function showToolbar() {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+        hideToolbar();
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const text = range.toString().trim();
+      if (!text) { hideToolbar(); return; }
+      // 选区必须在 contenteditable 内
+      if (!isInsideEditable(range.commonAncestorContainer)) {
+        hideToolbar();
+        return;
+      }
+      ensureToolbar();
+      const rect = range.getBoundingClientRect();
+      // 把工具条放在选区右下角，避免遮挡内容
+      let left = window.scrollX + rect.right - 80;
+      let top = window.scrollY + rect.bottom + 6;
+      if (left < window.scrollX + 8) left = window.scrollX + 8;
+      toolbar.style.left = left + "px";
+      toolbar.style.top = top + "px";
+      toolbar.classList.add("__dc_visible");
+    }
+
+    function hideToolbar() {
+      if (toolbar) toolbar.classList.remove("__dc_visible");
+    }
+
+    function getCaretRangeAt(x, y) {
+      // 标准 + 旧 API 双兼容
+      if (document.caretRangeFromPoint) {
+        return document.caretRangeFromPoint(x, y);
+      }
+      if (document.caretPositionFromPoint) {
+        const pos = document.caretPositionFromPoint(x, y);
+        if (!pos) return null;
+        const r = document.createRange();
+        try {
+          r.setStart(pos.offsetNode, pos.offset);
+          r.collapse(true);
+          return r;
+        } catch (_) { return null; }
+      }
+      return null;
+    }
+
+    function startDrag(e) {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+      savedRange = sel.getRangeAt(0).cloneRange();
+      dragging = true;
+      document.body.classList.add("__dc_fm_dragging");
+
+      // ghost
+      const text = savedRange.toString().slice(0, 80).replace(/\s+/g, " ");
+      dragGhost = document.createElement("div");
+      dragGhost.className = "__dc_fm_ghost";
+      dragGhost.textContent = text || "(选中内容)";
+      document.body.appendChild(dragGhost);
+      moveGhost(e.clientX, e.clientY);
+
+      // caret 指示线
+      caretLine = document.createElement("div");
+      caretLine.className = "__dc_fm_caret_line";
+      caretLine.style.display = "none";
+      document.body.appendChild(caretLine);
+
+      console.log("[FreeContentMover] start dragging:", text.slice(0, 30));
+
+      function onMove(ev) {
+        moveGhost(ev.clientX, ev.clientY);
+        updateCaretLine(ev.clientX, ev.clientY);
+      }
+      function onUp(ev) {
+        document.removeEventListener("mousemove", onMove, true);
+        document.removeEventListener("mouseup", onUp, true);
+        document.body.classList.remove("__dc_fm_dragging");
+
+        if (dragGhost) { try { dragGhost.remove(); } catch (_) {} dragGhost = null; }
+        if (caretLine) { try { caretLine.remove(); } catch (_) {} caretLine = null; }
+
+        let moved = false;
+        const targetRange = getCaretRangeAt(ev.clientX, ev.clientY);
+        if (!targetRange || !savedRange) {
+          finish(false, "未识别到目标位置");
+          return;
+        }
+        // 必须落在 contenteditable 内
+        if (!isInsideEditable(targetRange.startContainer)) {
+          finish(false, "目标不在可编辑区域");
+          return;
+        }
+        // 不允许拖到源内部（自我吞噬）
+        try {
+          if (savedRange.isPointInRange(targetRange.startContainer, targetRange.startOffset)) {
+            finish(false, "不能拖到选中区域内部");
+            return;
+          }
+        } catch (_) {}
+
+        // 执行：剪切源 → 插入目标
+        try {
+          const fragment = savedRange.extractContents();
+          targetRange.insertNode(fragment);
+          // 把光标定位到刚插入位置之后
+          const sel2 = window.getSelection();
+          sel2.removeAllRanges();
+          sel2.addRange(targetRange);
+          moved = true;
+        } catch (err) {
+          console.warn("[FreeContentMover] move failed", err);
+          finish(false, "移动失败：" + (err && err.message));
+          return;
+        }
+        finish(true, "已移动到光标位置");
+      }
+      document.addEventListener("mousemove", onMove, true);
+      document.addEventListener("mouseup", onUp, true);
+    }
+
+    function finish(success, msg) {
+      console.log("[FreeContentMover] finish:", success, msg);
+      dragging = false;
+      savedRange = null;
+      hideToolbar();
+      if (success) {
+        try { markDirty && markDirty(); } catch (_) {}
+        try { toast && toast(msg || "已移动"); } catch (_) {}
+      } else {
+        try { toast && toast(msg || "移动取消"); } catch (_) {}
+      }
+    }
+
+    function moveGhost(x, y) {
+      if (!dragGhost) return;
+      dragGhost.style.left = (x + 14) + "px";
+      dragGhost.style.top = (y + 10) + "px";
+    }
+
+    function updateCaretLine(x, y) {
+      if (!caretLine) return;
+      const r = getCaretRangeAt(x, y);
+      if (!r || !isInsideEditable(r.startContainer)) {
+        caretLine.style.display = "none";
+        return;
+      }
+      const rect = r.getBoundingClientRect();
+      // caretRangeFromPoint 返回的 collapsed range，rect 高度可能是 0 → 用父元素的行高兜底
+      let height = rect.height;
+      if (height < 4) {
+        const node = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+        if (node) {
+          const cs = getComputedStyle(node);
+          height = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4 || 18;
+        }
+      }
+      caretLine.style.left = (window.scrollX + rect.left) + "px";
+      caretLine.style.top = (window.scrollY + rect.top) + "px";
+      caretLine.style.height = height + "px";
+      caretLine.style.display = "block";
+    }
+
+    function init() {
+      injectStyles();
+      // 选区变化 → 显示工具条（节流 120ms，避免每次按键都触发）
+      document.addEventListener("selectionchange", () => {
+        if (dragging) return;
+        clearTimeout(selChangeTimer);
+        selChangeTimer = setTimeout(showToolbar, 120);
+      });
+      // 在工具条外按下时隐藏（除非正在拖）
+      document.addEventListener("mousedown", (e) => {
+        if (dragging) return;
+        if (toolbar && toolbar.contains(e.target)) return;
+        // 鼠标按下开始新选区时先隐藏，selectionchange 会重新决定要不要再显示
+        hideToolbar();
+      }, true);
+      // ESC 隐藏工具条
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !dragging) hideToolbar();
+      }, true);
+      console.log("[saver] FreeContentMover ready (选中文字 → 弹出 📦 拖到这里 → 拖到任意 caret 位置)");
+    }
+
+    return { init };
+  })();
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // UndoManager v1.13.x：基于内存快照的撤销/重做（Ctrl+Z / Cmd+Z / Cmd+Shift+Z）
+  //   - 监听 contenteditable 根节点的所有 mutation（DOM 改动 + 属性 + 文字）
+  //   - 改动稳定 300ms 后保存一份 innerHTML 快照入栈
+  //   - 历史栈上限 50（避免内存爆炸）
+  //   - Ctrl/Cmd+Z 撤销 → 弹栈、恢复 innerHTML，suppress 自身入栈
+  //   - Ctrl/Cmd+Shift+Z 或 Ctrl+Y 重做
+  //   - 在 input/textarea 内不拦截（让浏览器原生 undo 接管）
+  // ─────────────────────────────────────────────────────────────────────────
+  const UndoManager = (function () {
+    const HISTORY_LIMIT = 50;
+    const DEBOUNCE_MS = 300;
+    let undoStack = [];      // 已提交的历史快照
+    let redoStack = [];      // 撤销过的快照（用于重做）
+    let editableRoot = null;
+    let observer = null;
+    let snapTimer = null;
+    let suppress = false;    // 撤销/重做操作期间禁止入栈
+    let lastSnapshot = null; // 最近入栈的 innerHTML，用于去重
+
+    function getEditableRoot() {
+      // 从最大编辑根开始找：page-level contenteditable
+      // 优先 body[contenteditable=true] > 最外层 contenteditable
+      const candidates = document.querySelectorAll('[contenteditable="true"]');
+      if (candidates.length === 0) return null;
+      // 取最浅（最外层）的那个
+      let root = candidates[0];
+      candidates.forEach(c => {
+        if (c.contains(root)) root = c;
+      });
+      return root;
+    }
+
+    function snapshot(reason) {
+      if (suppress) return;
+      const root = editableRoot || getEditableRoot();
+      if (!root) return;
+      const html = root.innerHTML;
+      if (html === lastSnapshot) return; // 与最近一次相同则不入栈
+      undoStack.push({ html, ts: Date.now(), reason: reason || "edit" });
+      if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
+      lastSnapshot = html;
+      // 任何新改动都清空重做栈
+      redoStack.length = 0;
+    }
+
+    function scheduleSnapshot(reason) {
+      if (suppress) return;
+      clearTimeout(snapTimer);
+      snapTimer = setTimeout(() => snapshot(reason), DEBOUNCE_MS);
+    }
+
+    function restoreFrom(html) {
+      const root = editableRoot || getEditableRoot();
+      if (!root) return false;
+      suppress = true;
+      try {
+        root.innerHTML = html;
+        lastSnapshot = html;
+      } finally {
+        // 解除 suppress 在下个 tick：让本次 mutation observer 回调跳过
+        setTimeout(() => { suppress = false; }, 50);
+      }
+      try { markDirty && markDirty(); } catch (_) {}
+      return true;
+    }
+
+    function undo() {
+      if (undoStack.length < 2) {
+        try { toast && toast("没有可撤销的操作"); } catch (_) {}
+        return false;
+      }
+      // 当前状态推到 redo 栈
+      const current = undoStack.pop();
+      redoStack.push(current);
+      // 恢复上一个状态
+      const prev = undoStack[undoStack.length - 1];
+      restoreFrom(prev.html);
+      try { toast && toast(`↶ 已撤销（${undoStack.length - 1} 步可继续）`); } catch (_) {}
+      return true;
+    }
+
+    function redo() {
+      if (redoStack.length === 0) {
+        try { toast && toast("没有可重做的操作"); } catch (_) {}
+        return false;
+      }
+      const next = redoStack.pop();
+      undoStack.push(next);
+      restoreFrom(next.html);
+      try { toast && toast(`↷ 已重做（剩 ${redoStack.length} 步）`); } catch (_) {}
+      return true;
+    }
+
+    function isUndoShortcut(e) {
+      const mod = e.metaKey || e.ctrlKey;
+      return mod && e.key.toLowerCase() === "z" && !e.shiftKey;
+    }
+    function isRedoShortcut(e) {
+      const mod = e.metaKey || e.ctrlKey;
+      // Cmd/Ctrl+Shift+Z 或 Ctrl+Y
+      return (mod && e.key.toLowerCase() === "z" && e.shiftKey)
+          || (mod && e.key.toLowerCase() === "y");
+    }
+
+    function init() {
+      editableRoot = getEditableRoot();
+      if (!editableRoot) {
+        console.log("[saver] UndoManager: no contenteditable root found, undo disabled");
+        return;
+      }
+
+      // 初始快照（"原点"，用作首次撤销的目标）
+      snapshot("init");
+
+      // 用 MutationObserver 捕捉所有改动（DOM 增删 + 属性 + 文字）
+      observer = new MutationObserver(() => scheduleSnapshot("mutation"));
+      observer.observe(editableRoot, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeOldValue: false,
+      });
+
+      // 全局快捷键
+      document.addEventListener("keydown", (e) => {
+        // 在 input/textarea/select 内不拦截（让浏览器原生 undo 接管）
+        if (e.target && e.target.matches && e.target.matches("input, textarea, select")) return;
+
+        if (isUndoShortcut(e)) {
+          e.preventDefault();
+          e.stopPropagation();
+          undo();
+        } else if (isRedoShortcut(e)) {
+          e.preventDefault();
+          e.stopPropagation();
+          redo();
+        }
+      }, true);
+
+      console.log(`[saver] UndoManager ready (Ctrl/Cmd+Z 撤销 · Ctrl/Cmd+Shift+Z 重做 · 历史上限 ${HISTORY_LIMIT})`);
+    }
+
+    return { init, undo, redo, snapshot };
   })();
 
   // 简化 toast（只用于 ImageEditor 内部提示）
@@ -3081,6 +4825,11 @@
     try { ImageEditor.init(); } catch (e) { console.warn("[saver] ImageEditor init fail", e); }
     try { BlockSpacingEditor.init(); } catch (e) { console.warn("[saver] BlockSpacingEditor init fail", e); }
     try { ElementPositioner.init(); } catch (e) { console.warn("[saver] ElementPositioner init fail", e); }
+    // BlockReorderer 已被 FreeContentMover 取代，避免双套拖拽交互混乱（保留代码以便回滚）
+    // try { BlockReorderer.init(); } catch (e) { console.warn("[saver] BlockReorderer init fail", e); }
+    try { ShapeEditor.init(); } catch (e) { console.warn("[saver] ShapeEditor init fail", e); }
+    try { FreeContentMover.init(); } catch (e) { console.warn("[saver] FreeContentMover init fail", e); }
+    try { UndoManager.init(); } catch (e) { console.warn("[saver] UndoManager init fail", e); }
     bindListeners();
     notifyParent("ready", {
       filePath: FILE_PATH,

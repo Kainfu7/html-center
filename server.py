@@ -24,6 +24,7 @@ import time
 import shutil
 import subprocess
 import platform
+import urllib.parse
 from pathlib import Path
 from datetime import datetime, timedelta
 
@@ -733,6 +734,9 @@ async def handle_file(request):
         if suffix == ".html":
             with open(safe, "r", encoding="utf-8", errors="replace") as f:
                 content = f.read()
+            # patch: 把 <img>/<link>/<script>/<source>/CSS url(...) 等相对路径
+            # 重写为 /api/asset?path=<abs>，让图片/字体/外链 CSS 能正确加载
+            content = _rewrite_html_assets(content, safe.parent)
             injected = inject_saver(content, str(safe))
         else:
             # .md → 壳子包装
@@ -750,6 +754,132 @@ async def handle_file(request):
     resp.headers["Expires"] = "0"
     resp.headers["Vary"] = "*"
     return resp
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 资源代理（patch）：让扫描目录里的 HTML 能引用同目录下的图片/字体/CSS/JS
+# 安全策略：仍走 _resolve_safe 白名单校验 + 后缀白名单
+# ─────────────────────────────────────────────────────────────────────────────
+_ASSET_EXT_WHITELIST = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp", ".avif",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+    ".css", ".js", ".mjs",
+    ".mp3", ".mp4", ".webm", ".ogg", ".wav", ".m4a",
+    ".json", ".txt", ".pdf",
+}
+
+_HTML_ATTR_URL_RE = re.compile(
+    r'''(<\s*(?:img|link|script|source|audio|video|iframe|track|embed|object)\b[^>]*?\s(?:src|href|xlink:href|poster|data)\s*=\s*)(["'])([^"']*)\2''',
+    re.IGNORECASE,
+)
+
+# CSS url(...) — 只在 <style> 块和 style="..." 属性内匹配，避免误伤正文里的字符 url(...)
+_STYLE_BLOCK_RE = re.compile(
+    r'(<style\b[^>]*>)(.*?)(</style\s*>)',
+    re.IGNORECASE | re.DOTALL,
+)
+_STYLE_ATTR_RE = re.compile(
+    r'''(\sstyle\s*=\s*)(["'])(.*?)\2''',
+    re.IGNORECASE | re.DOTALL,
+)
+_CSS_URL_RE = re.compile(
+    r'''url\(\s*(["']?)([^)"']+)\1\s*\)''',
+    re.IGNORECASE,
+)
+
+
+def _is_absolute_or_special_url(url: str) -> bool:
+    """判定 URL 是否已是绝对地址或特殊协议——这些一律不重写。"""
+    if not url:
+        return True
+    s = url.strip()
+    if not s:
+        return True
+    lower = s.lower()
+    if lower.startswith((
+        'data:', 'http://', 'https://', '//',
+        'javascript:', 'mailto:', 'tel:', 'blob:', 'about:', '#',
+        'file://', 'ftp://', 'ws://', 'wss://',
+    )):
+        return True
+    # 以 / 开头的绝对路径（同源），交给浏览器走原样请求
+    if s.startswith('/'):
+        return True
+    return False
+
+
+def _rewrite_html_assets(html: str, base_dir: Path) -> str:
+    """把 HTML 中的相对资源 URL 改写为 /api/asset?path=<绝对路径>。"""
+    try:
+        base_dir = base_dir.resolve()
+    except Exception:
+        return html
+
+    def _to_asset_url(rel: str):
+        if _is_absolute_or_special_url(rel):
+            return None
+        # 拆出查询串和锚点，仅用纯路径部分定位文件
+        path_part = rel
+        for sep in ('#', '?'):
+            if sep in path_part:
+                path_part = path_part.split(sep, 1)[0]
+        path_part = path_part.strip()
+        if not path_part:
+            return None
+        try:
+            target = (base_dir / path_part).resolve()
+        except Exception:
+            return None
+        return f"/api/asset?path={urllib.parse.quote(str(target))}"
+
+    def _attr_repl(m):
+        prefix, q, url = m.group(1), m.group(2), m.group(3)
+        new = _to_asset_url(url)
+        if not new:
+            return m.group(0)
+        return f"{prefix}{q}{new}{q}"
+
+    def _css_repl(m):
+        q, url = m.group(1), m.group(2)
+        new = _to_asset_url(url)
+        if not new:
+            return m.group(0)
+        return f"url({q}{new}{q})"
+
+    def _rewrite_css_text(css: str) -> str:
+        return _CSS_URL_RE.sub(_css_repl, css)
+
+    def _style_block_repl(m):
+        return m.group(1) + _rewrite_css_text(m.group(2)) + m.group(3)
+
+    def _style_attr_repl(m):
+        return m.group(1) + m.group(2) + _rewrite_css_text(m.group(3)) + m.group(2)
+
+    # 1) 重写标签属性 src/href/...
+    html = _HTML_ATTR_URL_RE.sub(_attr_repl, html)
+    # 2) 重写 <style>...</style> 块内的 url(...)
+    html = _STYLE_BLOCK_RE.sub(_style_block_repl, html)
+    # 3) 重写元素 style="..." 属性内的 url(...)
+    html = _STYLE_ATTR_RE.sub(_style_attr_repl, html)
+    return html
+
+
+async def handle_asset(request):
+    """GET /api/asset?path=<绝对路径>
+    安全代理 scan_roots 内的图片/字体/CSS/JS 等资源。
+    """
+    cfg = request.app["config"]
+    raw = request.query.get("path", "").strip()
+    if not raw:
+        return web.Response(status=400, text="missing path")
+
+    safe = _resolve_safe(raw, cfg.get("scan_roots", []))
+    if not safe or not safe.is_file():
+        return web.Response(status=404, text="not found")
+    ext = safe.suffix.lower()
+    if ext not in _ASSET_EXT_WHITELIST:
+        return web.Response(status=403, text=f"asset type not allowed: {ext}")
+    return _serve_file_nocache(str(safe))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1581,6 +1711,7 @@ def create_app() -> web.Application:
     app.router.add_get("/api/config", handle_config_get)
     app.router.add_post("/api/config", handle_config_post)
     app.router.add_get("/api/file", handle_file)
+    app.router.add_get("/api/asset", handle_asset)  # patch: 资源代理（图片/字体/CSS/JS）
     app.router.add_post("/api/snapshot", handle_snapshot)
     app.router.add_post("/api/save", handle_save)
     # v1.10.2: 版本时间线
