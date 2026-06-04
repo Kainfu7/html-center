@@ -21,8 +21,8 @@ These aren't nice-to-haves; they've been hard-earned from ~11 hotfixes across v1
 ## Setting up locally
 
 ```bash
-git clone https://github.com/louisecxqiu-glitch/html-doc-center.git
-cd html-doc-center
+git clone https://github.com/Kainfu7/html-center.git
+cd html-center
 pip install aiohttp
 
 cp config.example.json config.json

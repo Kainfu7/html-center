@@ -7,7 +7,7 @@
 *Built for the AI era, where we all generate too many HTML files and lose track of them.*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Latest Release](https://img.shields.io/github/v/release/louisecxqiu-glitch/html-doc-center?color=C9A961&label=latest)](https://github.com/louisecxqiu-glitch/html-doc-center/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/Kainfu7/html-center?color=C9A961&label=latest)](https://github.com/Kainfu7/html-center/releases/latest)
 [![Python](https://img.shields.io/badge/Python-3.8+-blue.svg)](https://www.python.org/)
 [![No npm](https://img.shields.io/badge/npm_deps-0-brightgreen.svg)]()
 [![Single File Server](https://img.shields.io/badge/server-single_file-orange.svg)]()
@@ -63,8 +63,8 @@ And then they just… scatter. Across `Downloads/`, `Desktop/`, random folders. 
 
 ```bash
 # 1. Clone
-git clone https://github.com/louisecxqiu-glitch/html-doc-center.git
-cd html-doc-center
+git clone https://github.com/Kainfu7/html-center.git
+cd html-center
 
 # 2. Install the only dependency
 pip install aiohttp
@@ -253,8 +253,8 @@ AI 时代我们每个人都在生成**大量** HTML 文件：
 
 ```bash
 # 1. 克隆
-git clone https://github.com/louisecxqiu-glitch/html-doc-center.git
-cd html-doc-center
+git clone https://github.com/Kainfu7/html-center.git
+cd html-center
 
 # 2. 安装唯一依赖
 pip install aiohttp

@@ -24,7 +24,7 @@ I tried several alternatives and none worked:
 
 So I built **DocCenter** — a local workbench at `localhost:9901` purpose-built for this disease.
 
-**Repo**: https://github.com/louisecxqiu-glitch/html-doc-center
+**Repo**: https://github.com/Kainfu7/html-center
 
 ---
 
@@ -226,8 +226,8 @@ When the user says "don't interrupt me with decision cards in autonomous mode," 
 ### Quick Start (3 lines)
 
 ```bash
-git clone https://github.com/louisecxqiu-glitch/html-doc-center.git
-cd html-doc-center
+git clone https://github.com/Kainfu7/html-center.git
+cd html-center
 pip3 install aiohttp && python3 server.py
 # → open http://localhost:9901
 ```
@@ -246,14 +246,14 @@ launchctl load ~/Library/LaunchAgents/com.louis.html-doc-center.plist
 - Multi-window sync (state broadcast when same file is open in multiple tabs)
 - Mobile touch reading mode (drawer-style sidebar)
 
-See [`docs/superpowers/plans/2026-05-14-v1.12-roadmap.md`](https://github.com/louisecxqiu-glitch/html-doc-center/blob/main/docs/superpowers/plans/2026-05-14-v1.12-roadmap.md).
+See [`docs/superpowers/plans/2026-05-14-v1.12-roadmap.md`](https://github.com/Kainfu7/html-center/blob/main/docs/superpowers/plans/2026-05-14-v1.12-roadmap.md).
 
 ---
 
 ## VI. Repo & Connect
 
-⭐ **GitHub**: https://github.com/louisecxqiu-glitch/html-doc-center
-🐛 Issues / 💡 Discussions / 🔧 PRs all welcome — see [CONTRIBUTING.md](https://github.com/louisecxqiu-glitch/html-doc-center/blob/main/CONTRIBUTING.md)
+⭐ **GitHub**: https://github.com/Kainfu7/html-center
+🐛 Issues / 💡 Discussions / 🔧 PRs all welcome — see [CONTRIBUTING.md](https://github.com/Kainfu7/html-center/blob/main/CONTRIBUTING.md)
 
 **Connect**:
 - 🐦 X / Twitter: [@louisqiu285052](https://x.com/louisqiu285052) — English build-in-public

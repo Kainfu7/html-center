@@ -24,7 +24,7 @@ Claude artifacts 一天 20 个、ChatGPT canvas 一天 10 个、Cursor / CodeBud
 
 所以我写了 **DocCenter**：一个跑在 `localhost:9901` 的本地工作台，专门治这个病。
 
-**仓库地址**：https://github.com/louisecxqiu-glitch/html-doc-center
+**仓库地址**：https://github.com/Kainfu7/html-center
 
 ---
 
@@ -224,8 +224,8 @@ requestAnimationFrame(() => {
 ### Quick Start（3 行）
 
 ```bash
-git clone https://github.com/louisecxqiu-glitch/html-doc-center.git
-cd html-doc-center
+git clone https://github.com/Kainfu7/html-center.git
+cd html-center
 pip3 install aiohttp && python3 server.py
 # → 打开 http://localhost:9901
 ```
@@ -244,14 +244,14 @@ launchctl load ~/Library/LaunchAgents/com.louis.html-doc-center.plist
 - 多窗口同步（一个文件多 tab 打开时的状态广播）
 - 移动端触屏阅读模式（侧栏抽屉化）
 
-详见 [`docs/superpowers/plans/2026-05-14-v1.12-roadmap.md`](https://github.com/louisecxqiu-glitch/html-doc-center/blob/main/docs/superpowers/plans/2026-05-14-v1.12-roadmap.md)。
+详见 [`docs/superpowers/plans/2026-05-14-v1.12-roadmap.md`](https://github.com/Kainfu7/html-center/blob/main/docs/superpowers/plans/2026-05-14-v1.12-roadmap.md)。
 
 ---
 
 ## 六、仓库与联系方式
 
-⭐ **GitHub**: https://github.com/louisecxqiu-glitch/html-doc-center
-🐛 Issues / 💡 Discussions / 🔧 PRs 都欢迎 —— 见 [CONTRIBUTING.md](https://github.com/louisecxqiu-glitch/html-doc-center/blob/main/CONTRIBUTING.md)
+⭐ **GitHub**: https://github.com/Kainfu7/html-center
+🐛 Issues / 💡 Discussions / 🔧 PRs 都欢迎 —— 见 [CONTRIBUTING.md](https://github.com/Kainfu7/html-center/blob/main/CONTRIBUTING.md)
 
 **Connect**：
 - 🔶 微信公众号「一深思AI」—— 配套深度文章（《养虾系列》AI Agent 实战方法论）

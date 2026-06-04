@@ -58,8 +58,8 @@ Claude artifacts 一天 20 个、ChatGPT canvas 一天 10 个、养虾系列封�
 
 Quick Start（3 行命令）：
 
-git clone https://github.com/louisecxqiu-glitch/html-doc-center.git
-cd html-doc-center && pip3 install aiohttp && python3 server.py
+git clone https://github.com/Kainfu7/html-center.git
+cd html-center && pip3 install aiohttp && python3 server.py
 
 浏览器访问 http://localhost:9901 就完事了。
 
@@ -80,7 +80,7 @@ v1.0 → v1.11.11 连续 10+ 版迭代，踩了一堆坑，总结成 5 条硬规
 ---
 
 ⭐ 觉得有用就 star 一下：
-👉 https://github.com/louisecxqiu-glitch/html-doc-center
+👉 https://github.com/Kainfu7/html-center
 
 Issue / Discussion / PR 都欢迎，慢慢养。
 
@@ -144,7 +144,7 @@ v1.12 Roadmap（列几条计划中功能）
 
 ### 仓库地址
 
-https://github.com/louisecxqiu-glitch/html-doc-center
+https://github.com/Kainfu7/html-center
 
 ⭐ 喜欢就 star，Issue / PR 都欢迎。
 配套深度文章在公众号「一深思AI」同步更新。
@@ -170,7 +170,7 @@ A local HTML workbench that saves me hours every day — browse, edit & annotate
 ✅ Runs at localhost:9901
 ✅ MIT licensed
 
-🔗 github.com/louisecxqiu-glitch/html-doc-center
+🔗 github.com/Kainfu7/html-center
 
 🧵 1/3
 ```
@@ -214,7 +214,7 @@ Open-sourced DocCenter — a local HTML workbench for AI-generated reports 🚀
 ✅ Auto-snapshot, 3-way save dialog, dark mode
 ✅ MIT
 
-github.com/louisecxqiu-glitch/html-doc-center
+github.com/Kainfu7/html-center
 
 [截图]
 ```
