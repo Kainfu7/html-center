@@ -8,6 +8,19 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.15.4 — Marquee Hit Rule Tuned · 框选命中规则修正（能选中卡片了）
+*2026-06-10 · v1.15.4*
+
+**EN**
+- 🎯 **Marquee can select cards again**: the ≥55% coverage rule from v1.15.3 was too strict (a box smaller than a card selected nothing). New rule: if an object isn't much bigger than the box (≤4×) → **intersect-to-select**; only objects far larger than the box require ≥50% self-coverage (still blocks selecting the whole page)
+- 🔎 Console diagnostics on marquee: prints candidate objects (tag.class + size) and what got hit — paste it back if granularity looks off
+
+**中文**
+- 🎯 **框选又能选中卡片了**：v1.15.3 的"覆盖 ≥55%"太严（框比卡片小就什么都选不中）。新规则：对象不比选框大太多（≤4 倍）→ **相交即选**；只有远大于选框的对象才要求覆盖自身 ≥50%（仍然挡住"选中整页"）
+- 🔎 框选时 Console 打印候选对象（标签.类名 + 尺寸）与命中结果——粒度不对可直接回报
+
+---
+
 ## v1.15.3 — Marquee Coverage Rule + Diagnostics · 框选覆盖率兜底 + 可诊断
 *2026-06-10 · v1.15.3*
 

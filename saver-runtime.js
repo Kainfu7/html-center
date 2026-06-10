@@ -4967,15 +4967,18 @@
         marquee.style.left = x + "px"; marquee.style.top = y + "px";
         marquee.style.width = w + "px"; marquee.style.height = h + "px";
         const box = { left: x, top: y, right: x + w, bottom: y + h };
+        const boxArea = Math.max(1, w * h);
         cands.forEach(c => {
           const r = c.r;
-          // v1.15.3: 覆盖率命中——元素被选框覆盖 ≥55% 自身面积才入选。
-          //   从根上杜绝"框一小块却选中比框大得多的容器/整页"，不再依赖容器识别是否完美。
           const ix = Math.max(0, Math.min(r.right, box.right) - Math.max(r.left, box.left));
           const iy = Math.max(0, Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top));
           const inter = ix * iy;
+          if (inter <= 0) { c.el.classList.remove("__dc_ms_on"); return; }
           const area = Math.max(1, (r.right - r.left) * (r.bottom - r.top));
-          const hit = inter > 0 && inter >= area * 0.55;
+          // v1.15.4: 命中规则——
+          //   · 对象不比选框大太多(≤4倍面积) → 相交即选（轻松选中与框相近/更小的卡片）
+          //   · 对象远大于选框 → 才要求被框覆盖自身≥50%（继续挡住"框一角误选大容器/整页"）
+          const hit = (area <= boxArea * 4) || (inter >= area * 0.5);
           c.el.classList.toggle("__dc_ms_on", hit);
         });
       }
@@ -4988,13 +4991,18 @@
         if (marquee) { marquee.remove(); marquee = null; }
         selected = cands.filter(c => c.el.classList.contains("__dc_ms_on")).map(c => c.el);
         renderBar();
+        // v1.15.4: console 诊断——候选对象与命中结果（便于回报粒度是否正确）
+        try {
+          console.log("[MS] 候选对象", cands.length, cands.slice(0, 12).map(c => descObj(c.el) + " " + Math.round(c.r.width) + "x" + Math.round(c.r.height)));
+          console.log("[MS] 命中", selected.length, selected.slice(0, 12).map(descObj));
+        } catch (_) {}
         if (selected.length) {
           try {
             const d = selected.slice(0, 3).map(descObj).join("、");
             toast && toast(`已框选 ${selected.length} 个：${d}${selected.length > 3 ? " …" : ""}`);
           } catch (_) {}
         } else {
-          try { toast && toast("框选未命中对象（框需覆盖对象一半以上）"); } catch (_) {}
+          try { toast && toast(`框选未命中（候选 ${cands.length} 个，详见 Console）`); } catch (_) {}
         }
       }
       document.addEventListener("mousemove", onMove, true);
@@ -5052,7 +5060,7 @@
         else if (e.key === "Escape")     { clearSelection(); }
       }, true);
 
-      console.log("[saver] MultiSelect v1.15.3 ready (Alt+拖框选[覆盖率≥55%] · Shift+点选 · 拖动/方向键群组移动 · Delete 删除)");
+      console.log("[saver] MultiSelect v1.15.4 ready (Alt+拖框选[相交即选/大块需覆盖50%] · Shift+点选 · 拖动/方向键群组移动 · Delete 删除)");
     }
 
     return { init, clear: clearSelection };
