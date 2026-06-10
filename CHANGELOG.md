@@ -8,6 +8,23 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.14.1 — Font-size Reliability · Position-Save Feedback · 字号可靠性 + 位置反馈
+*2026-06-09 · v1.14.1*
+
+**EN**
+- 🔤 **Font-size now sticks**: changing the size of already-styled or cross-element selections used to silently do nothing (inner span overrode the new outer one) — fixed by stripping same-property inner styles after wrapping
+- 🧩 **Cross-element selections**: new per-text-node wrapping (`wrapSelectedTextNodes`) keeps block structure instead of collapsing multi-paragraph selections into one line
+- 🎯 **Selection fallback**: if the selection is lost when you reach the toolbar, it's restored from the tracked range; truly-empty selection now shows a clear hint instead of failing silently
+- 📌 **Position-save feedback**: nudging / dragging / X-Y apply / clear now flashes "✓ position recorded X/Y" in the panel, stating it's auto-cached as a draft snapshot (distinct from writing back to the original file)
+
+**中文**
+- 🔤 **字号终于调得动**：对"已经设过字号的文字"或"跨多个行内元素的选区"再调字号，之前因内层 span 压住外层而静默无效——现在包裹后清掉内部同名样式，确保新字号生效
+- 🧩 **跨元素选区**：新增逐文本节点包裹（`wrapSelectedTextNodes`），保留块级结构，不再把跨段选区压成一行
+- 🎯 **选区兜底**：点工具栏导致选区丢失时自动从追踪 range 恢复；确实空选区会明确提示"请先划选文字"，不再静默失败
+- 📌 **位置保存反馈**：方向键/拖动/应用 X-Y/清除后，浮窗闪出"✓ 位置已记录 X/Y"，并说明已自动缓存为草稿快照（区别于写回原文件）
+
+---
+
 ## v1.14 — Freeform Editing · Asset Proxy · Self-Contained Export · 自由操控编辑
 *2026-06-04 · v1.14.0*
 

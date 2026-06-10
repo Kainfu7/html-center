@@ -487,25 +487,48 @@
    * - 跨多元素选区：用 Range.surroundContents 或 execCommand 回退
    */
   function applyInlineStyleToSelection(styleDict) {
-    const sel = window.getSelection();
+    let sel = window.getSelection();
+    // v1.14.x: 入口兜底——划词后选区偶发丢失（点工具栏/浮条夺焦），先尝试用 _savedRange 恢复
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+      if (restoreSelection()) {
+        sel = window.getSelection();
+      }
+    }
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+      try { toast && toast("请先划选文字，再调整字号 / 颜色"); } catch (_) {}
       return false;
     }
     const range = sel.getRangeAt(0);
-    const span = document.createElement("span");
-    for (const [k, v] of Object.entries(styleDict)) {
-      span.style.setProperty(k, v);
-    }    // v1.8.2: 成功应用后，把新 range 回写到 _savedRange，保证下次点击字号/字色仍能 restore
+    const props = Object.keys(styleDict);
+    const mkSpan = () => {
+      const s = document.createElement("span");
+      for (const [k, v] of Object.entries(styleDict)) s.style.setProperty(k, v);
+      return s;
+    };
+    // v1.14.x: 清掉新包裹层「内部」已有的同名 inline 样式，避免内层覆盖外层（"调了没反应"主因）。
+    //          作用域严格限定在新建的 wrapper 内 → 不会误伤选区外文字。
+    const stripInner = (rootEl) => {
+      if (!rootEl || !rootEl.querySelectorAll) return;
+      rootEl.querySelectorAll("[style]").forEach(el => {
+        if (el === rootEl) return;
+        props.forEach(p => el.style.removeProperty(p));
+        if (!el.getAttribute("style") || el.getAttribute("style").trim() === "") {
+          el.removeAttribute("style");
+        }
+      });
+    };
+    // v1.8.2: 成功应用后，把新 range 回写到 _savedRange，保证下次点击字号/字色仍能 restore
     const syncSavedRange = () => {
       const s = window.getSelection();
       if (s && s.rangeCount > 0 && !s.isCollapsed) {
         _savedRange = s.getRangeAt(0).cloneRange();
       }
     };
+    // 路径①：surroundContents 快路径（单一文本节点 / 简单选区）
     try {
-      // surroundContents 只支持简单选区，跨多元素时会抛
+      const span = mkSpan();
       range.surroundContents(span);
-      // 重新选中 span 内容，让下一次操作仍有完整 range
+      stripInner(span);
       sel.removeAllRanges();
       const nr = document.createRange();
       nr.selectNodeContents(span);
@@ -513,19 +536,35 @@
       syncSavedRange();
       return true;
     } catch (_) {
-      // 回退：提取内容重新插入
+      // 路径②：跨元素选区——逐文本节点包裹，保留块级结构（避免被压成一行）
       try {
+        const spans = wrapSelectedTextNodes(range, styleDict);
+        if (spans && spans.length) {
+          spans.forEach(stripInner);
+          sel.removeAllRanges();
+          const nr = document.createRange();
+          nr.setStartBefore(spans[0]);
+          nr.setEndAfter(spans[spans.length - 1]);
+          sel.addRange(nr);
+          syncSavedRange();
+          return true;
+        }
+      } catch (e1) { /* 落到下一兜底 */ }
+      // 路径③：提取内容整体重包（最后的结构兜底）
+      try {
+        const span = mkSpan();
         const frag = range.extractContents();
         span.appendChild(frag);
         range.insertNode(span);
+        stripInner(span);
         sel.removeAllRanges();
         const newRange = document.createRange();
         newRange.selectNodeContents(span);
         sel.addRange(newRange);
         syncSavedRange();
         return true;
-      } catch (e) {
-        // 最后回退：execCommand foreColor（只支持字色）
+      } catch (e2) {
+        // 路径④：execCommand foreColor（只支持字色）
         if (styleDict.color) {
           try {
             document.execCommand("foreColor", false, styleDict.color);
@@ -536,6 +575,81 @@
         return false;
       }
     }
+  }
+
+  // v1.14.x: 跨元素选区兜底——把选区覆盖的每个文本节点单独套上带 style 的 span。
+  //   相比 extractContents 整体重包，逐节点包裹能保留原有块级 / 行内结构，
+  //   不会把跨多个段落的选区压成一行。返回新建的 span 列表（按文档顺序）。
+  function wrapSelectedTextNodes(range, styleDict) {
+    let rootEl = range.commonAncestorContainer;
+    if (rootEl.nodeType !== 1) rootEl = rootEl.parentElement;
+    if (!rootEl) return [];
+
+    const firstTextIn = (node) => {
+      if (!node) return null;
+      if (node.nodeType === 3) return node;
+      const w = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, null);
+      return w.nextNode();
+    };
+    const lastTextIn = (node) => {
+      if (!node) return null;
+      if (node.nodeType === 3) return node;
+      const w = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, null);
+      let last = null, x;
+      while ((x = w.nextNode())) last = x;
+      return last;
+    };
+
+    const sC = range.startContainer, sO = range.startOffset;
+    const eC = range.endContainer, eO = range.endOffset;
+
+    // 把选区起止规整到具体文本节点
+    let startText, sOff, endText, eOff;
+    if (sC.nodeType === 3) { startText = sC; sOff = sO; }
+    else { startText = firstTextIn(sC.childNodes[sO]) || firstTextIn(sC); sOff = 0; }
+    if (eC.nodeType === 3) { endText = eC; eOff = eO; }
+    else {
+      const before = (sC === eC) ? null : eC.childNodes[eO - 1];
+      endText = lastTextIn(before) || lastTextIn(eC);
+      eOff = endText ? endText.length : 0;
+    }
+    if (!startText || !endText) return [];
+
+    // 按边界切分文本节点（先切尾，避免影响首节点 offset）
+    if (endText.nodeType === 3 && eOff > 0 && eOff < endText.length) {
+      endText.splitText(eOff); // endText 保留 [0,eOff) = 选中尾段
+    }
+    if (startText.nodeType === 3 && sOff > 0 && sOff < startText.length) {
+      const after = startText.splitText(sOff);
+      if (startText === endText) endText = after; // 首尾同节点
+      startText = after; // 选区从切分后的后半段开始
+    }
+
+    // 顺序收集 [startText .. endText] 之间的所有文本节点
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, null);
+    const nodes = [];
+    let started = false, cur;
+    while ((cur = walker.nextNode())) {
+      if (cur === startText) started = true;
+      if (started) {
+        if (cur.nodeValue && cur.nodeValue.length > 0) nodes.push(cur);
+        if (cur === endText) break;
+      }
+    }
+    if (!nodes.length) return [];
+
+    // 逐节点包裹
+    const entries = Object.entries(styleDict);
+    const spans = [];
+    nodes.forEach(tn => {
+      if (!tn.parentNode) return;
+      const sp = document.createElement("span");
+      for (const [k, v] of entries) sp.style.setProperty(k, v);
+      tn.parentNode.insertBefore(sp, tn);
+      sp.appendChild(tn);
+      spans.push(sp);
+    });
+    return spans;
   }
 
   // v1.11.9: 清除选区内某属性的 inline style
@@ -2587,6 +2701,23 @@
           border-radius: 3px; font-size: 10px;
           font-family: "SF Mono", Menlo, monospace;
         }
+        /* v1.14.x: 位置调整后的"已记录"反馈条（默认折叠，触发时展开 2.8s） */
+        #__dc_pos_popover .__dc_pos_saved {
+          overflow: hidden; opacity: 0;
+          max-height: 0; margin-top: 0; padding: 0 9px;
+          background: rgba(16,185,129,0.14);
+          border: 1px solid rgba(16,185,129,0.4);
+          border-radius: 6px;
+          color: #6EE7B7; font-size: 11px; line-height: 1.5;
+          transition: opacity .18s ease, max-height .18s ease, margin-top .18s ease, padding .18s ease;
+        }
+        #__dc_pos_popover .__dc_pos_saved.__dc_pos_saved_show {
+          opacity: 1; max-height: 90px; margin-top: 8px; padding: 7px 9px;
+        }
+        #__dc_pos_popover .__dc_pos_saved b {
+          color: #A7F3D0; font-family: "SF Mono", Menlo, monospace;
+        }
+        #__dc_pos_popover .__dc_pos_saved_sub { color: #93C5FD; font-size: 10px; }
       `;
       document.head.appendChild(s);
     }
@@ -2651,6 +2782,8 @@
         restoreAncestorOverflow();
         if (moved) {
           try { markDirty && markDirty(); } catch (_) {}
+          const fin = parseTransform(selectedEl);
+          flashPosSaved(fin.tx, fin.ty);
         }
       }
       document.addEventListener("mousemove", onMove, true);
@@ -2740,6 +2873,7 @@
           <button id="__dc_pos_apply">应用 X/Y</button>
           <button id="__dc_pos_clear">🗑 清除位置偏移</button>
         </div>
+        <div class="__dc_pos_saved" id="__dc_pos_saved"></div>
         <div class="__dc_pos_hint">
           <kbd>↑↓←→</kbd> 1px · <kbd>Shift+方向</kbd> 10px · <kbd>R</kbd> 重置 · <kbd>Esc</kbd> 退出
           <br><kbd>🖱 按住元素拖动</kbd> 大范围快速移动
@@ -2765,6 +2899,7 @@
         const cur = parseTransform(el);
         applyTransform(el, x, y, cur.others);
         try { markDirty && markDirty(); } catch (_) {}
+        flashPosSaved(x, y);
       }
       xIn.addEventListener("change", applyFromInputs);
       yIn.addEventListener("change", applyFromInputs);
@@ -2777,12 +2912,32 @@
         xIn.value = "0";
         yIn.value = "0";
         try { markDirty && markDirty(); } catch (_) {}
+        flashPosSaved(0, 0);
       });
 
       // 关闭
       popover.querySelector(".__dc_pos_close").addEventListener("click", () => {
         deselectElement();
       });
+    }
+
+    // v1.14.x: 位置调整后的明确可见反馈——解决"调完不知道有没有保存成功"。
+    //   在浮窗内闪出"✓ 位置已记录 X/Y"，并说明已自动缓存为草稿快照（区别于写回原文件）。
+    function flashPosSaved(tx, ty) {
+      const row = (popover && popover.querySelector("#__dc_pos_saved"))
+        || document.getElementById("__dc_pos_saved");
+      if (!row) return;
+      const x = Math.round(tx), y = Math.round(ty);
+      if (x === 0 && y === 0) {
+        row.innerHTML = "↺ 已回到原始位置（偏移已清除）"
+          + '<br><span class="__dc_pos_saved_sub">改动已进入自动保存，缓存进度见左下角状态栏</span>';
+      } else {
+        row.innerHTML = `✓ 位置已记录　X:<b>${x}</b>px　Y:<b>${y}</b>px`
+          + '<br><span class="__dc_pos_saved_sub">将自动缓存为草稿快照（≠ 写回原文件，可在 DocCenter 历史中找回）</span>';
+      }
+      row.classList.add("__dc_pos_saved_show");
+      clearTimeout(row._hideT);
+      row._hideT = setTimeout(() => row.classList.remove("__dc_pos_saved_show"), 2800);
     }
 
     function nudge(dir, big) {
@@ -2802,6 +2957,7 @@
       if (xIn) xIn.value = tx;
       if (yIn) yIn.value = ty;
       try { markDirty && markDirty(); } catch (_) {}
+      flashPosSaved(tx, ty);
     }
 
     function isInsideEditable(el) {
