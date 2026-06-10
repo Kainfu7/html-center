@@ -7,6 +7,50 @@
 
 ---
 
+## [v1.15.2] — 2026-06-10 · 框选「选中整页」根因修复：智能对象粒度
+
+> v1.15.1 用"排除铺满整页的容器"试图修框选选中整页，但用户实测仍复现。本版定位到真正根因——**下钻只停在 `container.children`，停在了"装着多张卡片的透明网格(ip-grid)"这类布局容器上，框它就等于选中一大片**——并以"穿过透明布局容器、停在视觉卡片"的粒度算法根治。仅 `MultiSelect` 内改动，零依赖。
+
+### 👤 用户故事
+
+**场景**：用户框选报告里并排的几张 IP 卡片，想一起挪。
+
+**之前（v1.15.0/v1.15.1）**：框一下 → 选中的是整个 `ip-grid` 网格（6 张卡片的大容器），看起来就是"选中一大片/整页"，挪不动单张。
+
+**现在**：框选自动穿过透明的 `ip-grid`，落在一张张 `ip-card` 上；点选同理，点卡片内任意处都精准命中那张卡片。
+
+### 🔧 问题 / 根因 / 解法
+
+| 维度 | 内容 |
+|---|---|
+| 问题 | 框选仍"选中整页/一大片"，v1.15.1 未根治 |
+| 根因 | 真实 DOM 是 `body>container>[section-title, ip-grid>[ip-card×N], ...]`。旧 `candidateBlocks` 只把"单一大包裹层"下钻一层，停在 `container.children`，于是 `ip-grid`（装着多张卡的透明网格、高度=整片内容）成了候选对象——框它=选中一大片。`tooBig` 又因 `body` 高度=全文档滚动高而对单屏内容失效 |
+| 解法 | 改为「逐层展开布局容器、停在视觉卡片/内容叶子」：①`isBlockChild`/`blockChildren` 取有效块级子；②`hasCardLook` 判定卡片视觉特征（背景/背景图/边框/阴影/圆角）；③`shouldDrill(el)` = `tooBig(el)` 或（块级子 ≥2 且无 cardLook）→ 该元素是布局容器，展开为子项；④`candidateBlocks` 多轮迭代展开直到稳定；⑤`blockOf` 改为返回 `candidateBlocks` 中包含 target 的对象，**点选与框选共用同一粒度**；⑥`tooBig` 兼顾 root 与视口两套尺寸 |
+
+### 🔧 改动文件
+
+- `saver-runtime.js` · `MultiSelect`：新增 `isBlockChild`/`blockChildren`/`hasCardLook`/`shouldDrill`，重写 `tooBig`/`candidateBlocks`/`blockOf`，移除旧 `objLike`。
+
+### 🤔 设计决策
+
+- **为什么用"卡片视觉特征"作为停止下钻的信号？** 报告里真正的"对象"几乎都有背景/边框/阴影/圆角（卡片、标签、信息块），而排列它们的网格/列表容器通常透明无样式。以"有无 cardLook"区分容器与对象，比写死层数或尺寸阈值更贴合真实设计。
+- **为什么点选与框选共用 `candidateBlocks`？** 避免两套粒度导致"框中的和点中的不是同一层"的割裂；`blockOf` 直接在候选集合里找包含 target 的对象，天然一致。
+- **`tooBig` 为何同时看 root 与视口？** `body[contenteditable]` 的高度是整个文档滚动高，单屏级容器对 root 比例失效；补充"接近视口宽高"判据，覆盖全屏 section / slide 结构。
+- **误拆风险？** 仅"裸露在容器层、无 cardLook、且有 ≥2 个块级子"的元素会被展开；卡片内部（已停在有样式的卡片）不再深入，普通文字段落（子多为 inline）也不受影响。
+
+### ✅ 验证
+
+机器可验证（已通过）：
+- [x] IDE LSP 语法检查 0 错误
+- [x] 运行中服务 serve 含 `shouldDrill`/`hasCardLook`/`isBlockChild`/`blockChildren`/`fillsView`；旧 `objLike` 计数为 0
+
+待浏览器实测：
+- [ ] 框选/点选落在 `ip-card` 级，不再选中 `ip-grid` 整片或整页
+- [ ] 标题/描述等内容叶子可单独选中；点页面背景不入选
+- [ ] 不同报告（不同嵌套深度/有无卡片样式）粒度是否符合预期，据实反馈微调 `hasCardLook` 信号
+
+---
+
 ## [v1.15.1] — 2026-06-10 · 多选 MVP 两处跟进修复（框选选中整页 / 关闭按钮失灵）
 
 > 用户实测 v1.15.0 反馈两个问题，本补丁修复。仅 `saver-runtime.js` 内 `MultiSelect` 模块定点改动，零依赖、向后兼容。

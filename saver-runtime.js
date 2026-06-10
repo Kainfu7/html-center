@@ -4767,55 +4767,92 @@
       return false;
     }
 
-    // v1.15.1: 判定「铺满整页的页级容器」（背景层 / page 包裹层等）——宽高都接近编辑根。
-    //   这类容器不是可操作对象，必须从框选/点选中排除，否则框任意位置都与它相交 = "选中整页"。
+    // v1.15.2: 对象粒度识别——核心思路「穿过透明布局容器，停在视觉卡片 / 内容叶子」。
+    //   报告 DOM 常见：body>container>[section-title, ip-grid>[ip-card×N], ...]。
+    //   旧版下钻只到 container.children（停在 ip-grid 这种装着多张卡的大网格），框它=视觉"选中一大片/整页"。
+    //   新版按 shouldDrill 逐层展开「透明且装着多个块的布局容器」，直到命中真正的对象。
+
+    // 有效"块级子元素"：元素节点、非 UI、有可见尺寸、display 非 inline/none
+    function isBlockChild(c) {
+      if (!c || c.nodeType !== 1) return false;
+      if (c.closest && c.closest(UI_SEL)) return false;
+      const r = c.getBoundingClientRect();
+      if (r.width <= 4 || r.height <= 4) return false;
+      let disp = "";
+      try { disp = getComputedStyle(c).display; } catch (_) {}
+      return disp !== "inline" && disp !== "none" && disp !== "contents";
+    }
+    function blockChildren(el) {
+      return el ? Array.from(el.children).filter(isBlockChild) : [];
+    }
+    // 是否具备"卡片视觉特征"（背景/背景图/边框/阴影/圆角）——有则视为独立对象、不再拆开
+    function hasCardLook(el) {
+      try {
+        const cs = getComputedStyle(el);
+        const bg = cs.backgroundColor;
+        const hasBg = bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)";
+        const hasBgImg = cs.backgroundImage && cs.backgroundImage !== "none";
+        const hasBorder = parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderLeftWidth) > 0
+                       || parseFloat(cs.borderRightWidth) > 0 || parseFloat(cs.borderBottomWidth) > 0;
+        const hasShadow = cs.boxShadow && cs.boxShadow !== "none";
+        const hasRadius = parseFloat(cs.borderTopLeftRadius) > 0;
+        return !!(hasBg || hasBgImg || hasBorder || hasShadow || hasRadius);
+      } catch (_) { return false; }
+    }
+    // 铺满整个编辑根 / 视口的页级容器（背景层 / page 包裹层）——必须拆开
     function tooBig(el) {
       const root = editableRoot();
       if (!root || !el || el.nodeType !== 1) return false;
       try {
         const rb = root.getBoundingClientRect();
         const r = el.getBoundingClientRect();
-        return r.width >= rb.width * 0.92 && r.height >= rb.height * 0.92;
+        const vw = window.innerWidth || rb.width, vh = window.innerHeight || rb.height;
+        const fillsRoot = r.width >= rb.width * 0.9 && r.height >= rb.height * 0.9;
+        const fillsView = r.width >= vw * 0.9 && r.height >= vh * 0.9;
+        return fillsRoot || fillsView;
       } catch (_) { return false; }
     }
-
-    function objLike(el) {
-      if (!el || el.nodeType !== 1) return false;
-      if (el.closest && el.closest(UI_SEL)) return false;
-      const r = el.getBoundingClientRect();
-      return r.width > 4 && r.height > 4;
+    // 是否应继续展开（它是"布局容器"而非对象本身）
+    function shouldDrill(el) {
+      if (tooBig(el)) return true;                            // 页级 / 超大包裹必拆
+      const kids = blockChildren(el);
+      if (kids.length >= 2 && !hasCardLook(el)) return true;  // 透明的多块布局容器（grid/列表）→ 拆到子项
+      return false;
     }
 
-    // v1.15.1: 点选粒度——返回 root→target 路径上「第一个不铺满整页」的元素作为对象。
-    //   点真正的卡片/图片/标题 → 命中它；点页面背景(整页容器) → 返回 null（不可选），
-    //   从根上消除"点哪都选中整页"。
+    // 候选对象层——逐层展开布局容器，停在视觉卡片 / 内容叶子
+    function candidateBlocks() {
+      const root = editableRoot();
+      if (!root) return [];
+      let layer = blockChildren(root);
+      let guard = 0;
+      while (guard++ < 12) {
+        let changed = false;
+        const next = [];
+        layer.forEach(el => {
+          if (shouldDrill(el)) {
+            const kids = blockChildren(el);
+            if (kids.length) { kids.forEach(k => next.push(k)); changed = true; return; }
+          }
+          next.push(el);
+        });
+        if (!changed) break;
+        layer = next;
+      }
+      return layer.filter((el, i) => layer.indexOf(el) === i && !tooBig(el)); // 去重 + 兜底排除整页容器
+    }
+
+    // 点选 / 群组命中粒度——与框选完全一致（都基于 candidateBlocks）。
+    //   返回包含 target 的那个候选对象；点页面背景（不属于任何对象）→ null。
     function blockOf(target) {
       let el = (target && target.nodeType === 1) ? target : (target && target.parentElement);
       if (!el) return null;
       if (el.closest && el.closest(UI_SEL)) return null;
       const root = editableRoot();
       if (!root || !root.contains(el) || el === root) return null;
-      const chain = [];
-      let n = el;
-      while (n && n !== root) { chain.unshift(n); n = n.parentElement; } // 外→内
-      for (const c of chain) {
-        if (c.nodeType === 1 && !tooBig(c) && objLike(c)) return c;
-      }
-      return null; // 链上全是整页级容器 → 点到的是页面背景，不可选
-    }
-
-    // v1.15.1: 框选候选对象层——从 root 递归下钻穿过「单一大包裹层」，并排除整页容器。
-    function candidateBlocks() {
-      const root = editableRoot();
-      if (!root) return [];
-      let layer = Array.from(root.children).filter(objLike);
-      // 当这一层有效对象只有 1 个、且它铺满整页（是包裹层）→ 钻进它的子级，继续找真正的对象
-      let guard = 0;
-      while (guard++ < 8 && layer.length === 1 && tooBig(layer[0])) {
-        layer = Array.from(layer[0].children).filter(objLike);
-      }
-      // 最终再排除仍铺满整页的容器（如与内容并列的背景层）
-      return layer.filter(el => !tooBig(el));
+      const cands = candidateBlocks();
+      for (const c of cands) { if (c === el || c.contains(el)) return c; }
+      return null;
     }
 
     function isSelected(el) { return selected.indexOf(el) !== -1; }

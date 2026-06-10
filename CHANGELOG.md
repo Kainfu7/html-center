@@ -8,6 +8,21 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.15.2 — Smart Object Granularity · 框选粒度真正修复
+*2026-06-10 · v1.15.2*
+
+**EN**
+- 🎯 **Marquee now lands on real cards, not the whole page**: instead of stopping at the big transparent grid/list wrapper, it drills through layout containers and stops at elements with a "card look" (background / border / shadow / radius) or content leaves
+- 🧠 A container with ≥2 block children **and no visual style** is treated as a layout wrapper and expanded; the first element with card styling (e.g. an `ip-card`) is the selectable object
+- 🔗 Click-pick and marquee now share the **same granularity** (both via `candidateBlocks`), so behavior is consistent
+
+**中文**
+- 🎯 **框选真正落在卡片上、不再选中整页**：不再停在装着多张卡片的透明网格/列表大容器，而是穿过布局容器、停在「有卡片外观（背景/边框/阴影/圆角）或内容叶子」的元素
+- 🧠 判据：一个元素若有 ≥2 个块级子且**自身无视觉样式** → 视为布局容器并展开；遇到第一个有卡片样式的元素（如 `ip-card`）即停为可选对象
+- 🔗 点选与框选共用**同一套粒度**（都走 `candidateBlocks`），行为一致
+
+---
+
 ## v1.15.1 — Multi-select Fixes · 多选两处修复
 *2026-06-10 · v1.15.1*
 
