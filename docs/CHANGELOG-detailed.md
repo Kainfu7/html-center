@@ -7,6 +7,65 @@
 
 ---
 
+## [v1.14.2] — 2026-06-10 · 图片直接拖动自由定位 + 位置保存反馈
+
+> 把「图片自由定位」从隐蔽的 Cmd+长按入口，下放为「选中图片后直接拖动主体即可移动」，与已有的「四角缩放」并列成图片的两个直接操作。前端 `saver-runtime.js` 内定点改动，零依赖、向后兼容，不改保存协议、不动后端。
+>
+> ⚠️ **验证说明**：机器可验证项（IDE LSP 语法检查、新符号存在性、服务 serve 内容、`parseTransform/applyTransform` 去重计数）已通过；拖动/反馈等交互受限于本环境无 node、无法操控浏览器，如实标注"待浏览器实测"。
+
+### 👤 用户故事
+
+**场景**：用户在 DocCenter 里调一份带配图的 onepager——想把一张图往右下挪几像素压在标题角上做叠加效果，挪完想确认这个位置会不会被存住。
+
+**之前**：
+- 点图片只能拖四角改大小；想挪位置，拖图片主体却是「段内上下重排」，只能在文档流里换段落顺序，**没法放到任意像素位置**；
+- 真要自由移动得记住「Cmd + 长按 300ms」这个隐蔽入口，很多人根本不知道；
+- 即便挪了，也**不知道这个位置有没有被保存**。
+
+**现在**：
+- 选中图片**直接拖动主体**就能把图自由挪到页面任意位置（可叠在其它内容上方），四角仍专职改大小；
+- 挪完浮窗下方立刻闪出 **"✓ 位置已记录 X:.. Y:.."**，并说明"已自动缓存为草稿快照"，一眼确认存住了；
+- 刷新或重开文件，位置保持（偏移随草稿快照保存）。
+
+**一句话**：图片"拖了就走、放哪是哪"，且"挪了看得见存"。
+
+### 🔧 问题 / 根因 / 解法（三段式）
+
+| 维度 | 内容 |
+|---|---|
+| 需求 | 图片移动应像「四角缩放」一样**点击图片直接拖动触发**，并明确记录/保存移动后的位置 |
+| 现状 | 选中图片后图片主体 mousedown 绑定的是**段内重排**（`startDrag` 显示 dropzone + `insertBefore` 改 DOM 顺序），只能换文档流顺序；自由定位（`transform:translate`）只在 `ElementPositioner` 的 Cmd+长按入口可用，其 `parseTransform/applyTransform/flashPosSaved` 封在闭包内，`ImageEditor` 复用不到 |
+| 解法 | ① 把 `parseTransform`/`applyTransform` **提升为模块级共享 helper**（`applyTransform` 归零时只移除 transform、保留 `width/height` 等 inline 样式）；② **重写 `ImageEditor.startDrag` 为自由定位拖动**（handle 判定 + 4px moved 阈值 + 实时 `applyTransform` + `renderHandles`/`renderPopover` 跟随），移除段内 dropzone 重排；③ 新增 `flashImgPosSaved` + `.__dc_img_pos_saved` 浮窗状态行，`onUp` 时 `markDirty()` + 闪反馈。位置随 `serializeContent()` → 草稿快照保存，不新增存储格式 |
+
+### 🔧 改动文件
+
+- `saver-runtime.js`
+  - **新增模块级** `parseTransform` / `applyTransform`（从 `ElementPositioner` 闭包提升；归零逻辑加固为保留其余 inline 样式），`ElementPositioner` 内重复定义删除、调用点不变。
+  - 重写 `ImageEditor.startDrag`：段内重排 → 自由定位拖动。
+  - 新增 `ImageEditor.flashImgPosSaved`；`renderPopover` 增状态行 `#__dc_img_pos_saved`；图片样式块增 `.__dc_img_pos_saved` 反馈条样式。
+
+### 🤔 设计决策
+
+- **为什么把 transform helper 提升为共享函数而非在 ImageEditor 内复制一份？** 避免两处实现逻辑漂移（DRY）；提升后两个模块走同一份解析/写回逻辑，行为一致。
+- **为什么 `applyTransform` 归零要改为保留其余 inline 样式？** 原实现归零时 `removeAttribute("style")` 会把整个 style 清掉——对只有 transform 的 `ElementPositioner` 元素无害，但图片常带 inline `width/height`（缩放结果），会被误删。改为只 `removeProperty("transform")` 后再判断 style 是否全空，对两个模块都安全。
+- **为什么保留段落 `⠿` 把手而移除图片主体的段内重排？** 图片主体一次只能承载一种主拖动语义；用户选了「主体=移动」。段落级顺序调整仍由 v1.14 的 `⠿` 把手覆盖，能力不丢。
+- **状态行为何用 `position:absolute`？** 图片浮窗是 flex 横排按钮条，块级状态行会破坏横排；absolute 挂浮窗下方既不破坏布局，也不受拖动中 `renderPopover` 重建影响（反馈在 `onUp` 后才显示）。
+
+### ✅ 验证
+
+机器可验证（已通过）：
+- [x] IDE LSP 语法检查（read_lints）→ 0 错误
+- [x] 新符号存在并经服务 serve：`flashImgPosSaved`、`__dc_img_pos_saved`、自由定位 `startDrag`
+- [x] `function parseTransform` / `function applyTransform` 各仅 1 处（确认去重、无逻辑漂移）
+- [x] 运行中服务 serve 出的 `saver-runtime.js` 含新代码（静态文件直读磁盘、无需重启）
+
+待浏览器实测（如实标注，本环境无 node/无法操控浏览器）：
+- [ ] 选中图片拖动主体可移动到任意位置；拖动不足 4px 视为点击不写入 transform
+- [ ] 四角 handle 仍只改大小、不触发移动；移动中 4 角 handle 与浮窗跟随
+- [ ] 松手后浮窗下方出现"✓ 位置已记录 X/Y"反馈；刷新/重开后位置保持
+
+---
+
 ## [v1.14.1] — 2026-06-09 · 划词字号可靠性修复 + 位置调整可见反馈
 
 > 紧随 v1.14.0 的两个体验修复：① 划词后调字号"有时不生效"；② 自由移动/位置微调后"不知道有没有保存成功"。均为前端 `saver-runtime.js` 内的定点修复，零依赖、向后兼容，不改保存协议。

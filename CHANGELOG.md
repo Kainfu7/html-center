@@ -8,6 +8,25 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.14.2 — Drag Image to Move · 图片直接拖动定位
+*2026-06-10 · v1.14.2*
+
+**EN**
+- ✋ **Drag image body to move**: after selecting an image, just drag its body to freely reposition it anywhere on the page (pixel-precise `transform`) — no more hidden Cmd+long-press entry
+- 📐 **Corners still resize**: the 4-corner handles keep resizing; body-drag = move, clear division of labor
+- 💾 **Position auto-saved**: the offset is recorded inline and persisted via the existing draft-snapshot pipeline (no new storage format, no backend change)
+- 📌 **Visible feedback**: after moving, the image panel flashes "✓ position recorded X/Y", noting it's auto-cached as a draft snapshot (distinct from writing back to the original file)
+- ♻️ Image body-drag changed from "in-flow reorder" to "free positioning"; paragraph reorder is still available via the `⠿` handle
+
+**中文**
+- ✋ **拖动图片主体即移动**：选中图片后直接拖动图片主体即可把它移到页面任意像素位置（`transform` 记录坐标），不必再走隐蔽的 Cmd+长按入口
+- 📐 **四角仍是缩放**：四个角 handle 继续改大小；主体拖动=移动，分工清晰互不干扰
+- 💾 **位置自动保存**：偏移内联记录，复用现有草稿快照链路保存，不新增存储格式、不改后端
+- 📌 **可见反馈**：移动后图片浮窗下方闪出「✓ 位置已记录 X/Y」，并说明已自动缓存为草稿快照（区别于写回原文件）
+- ♻️ 图片主体拖动由原「段内重排」改为「自由定位」；段落级重排仍由 `⠿` 把手提供
+
+---
+
 ## v1.14.1 — Font-size Reliability · Position-Save Feedback · 字号可靠性 + 位置反馈
 *2026-06-09 · v1.14.1*
 

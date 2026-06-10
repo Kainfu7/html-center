@@ -1254,6 +1254,53 @@
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
+  // v1.14.x: 共享 transform helper（ImageEditor 自由定位 + ElementPositioner 复用）
+  //   - parseTransform: 解析 inline transform，拆出 translate 的 tx/ty，保留其他变换
+  //   - applyTransform : 写回 translate + 其他变换；translate 归零时只移除 transform，
+  //                      其余 inline 样式（如图片 width/height）保留，避免误删尺寸
+  // ═══════════════════════════════════════════════════════════════════════════
+  function parseTransform(el) {
+    const t = (el.style.transform || "").trim();
+    let tx = 0, ty = 0;
+    let others = [];
+    if (!t) return { tx, ty, others: [] };
+    const re = /(\w+)\(([^)]+)\)/g;
+    let m;
+    while ((m = re.exec(t)) !== null) {
+      const fn = m[1].toLowerCase();
+      const args = m[2].trim();
+      if (fn === "translate") {
+        const parts = args.split(/[\s,]+/);
+        tx = parseFloat(parts[0]) || 0;
+        ty = parts.length > 1 ? (parseFloat(parts[1]) || 0) : 0;
+      } else if (fn === "translatex") {
+        tx = parseFloat(args) || 0;
+      } else if (fn === "translatey") {
+        ty = parseFloat(args) || 0;
+      } else {
+        others.push(m[0]);
+      }
+    }
+    return { tx, ty, others };
+  }
+
+  function applyTransform(el, tx, ty, others) {
+    const parts = (others || []).slice();
+    if (tx !== 0 || ty !== 0) {
+      parts.unshift(`translate(${Math.round(tx)}px, ${Math.round(ty)}px)`);
+    }
+    const next = parts.join(" ").trim();
+    if (next) {
+      el.style.transform = next;
+    } else {
+      // 归零：只移除 transform，保留其余 inline 样式（图片的 width/height 等）
+      el.style.removeProperty("transform");
+      const styleAttr = (el.getAttribute("style") || "").trim();
+      if (!styleAttr || styleAttr === ";") el.removeAttribute("style");
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
   // v1.8.0: 图片编辑系统（ImageEditor）
   //   - 点击任意图片 → 浮窗「🔄 替换 / 📋 粘贴 / 🗑 删除 / ✕」
   //   - 替换：本地选文件 或 从剪贴板
@@ -1311,6 +1358,26 @@
         }
         #__dc_img_popover .__dc_img_sep {
           width: 1px; height: 18px; background: rgba(255,255,255,0.14); margin: 0 2px;
+        }
+        /* v1.14.x: 自由定位后的"已记录"反馈条（浮窗下方，absolute 脱离 flex 横排） */
+        #__dc_img_popover .__dc_img_pos_saved {
+          position: absolute; top: calc(100% + 6px); left: 0;
+          white-space: nowrap; pointer-events: none;
+          padding: 6px 9px; border-radius: 6px;
+          background: rgba(16,185,129,0.16);
+          border: 1px solid rgba(16,185,129,0.45);
+          color: #6EE7B7; font-size: 11px; line-height: 1.5;
+          opacity: 0; transform: translateY(-4px);
+          transition: opacity .18s ease, transform .18s ease;
+        }
+        #__dc_img_popover .__dc_img_pos_saved.__dc_img_pos_saved_show {
+          opacity: 1; transform: none;
+        }
+        #__dc_img_popover .__dc_img_pos_saved b {
+          color: #A7F3D0; font-family: "SF Mono", Menlo, monospace;
+        }
+        #__dc_img_popover .__dc_img_pos_saved .__dc_img_pos_sub {
+          display: block; color: #93C5FD; font-size: 10px;
         }
         /* v1.11.3: 图片选中时的 4 角 resize handle */
         .__dc_img_handle {
@@ -1430,7 +1497,12 @@
       document.addEventListener("mouseup", onUp);
     }
 
-    // v1.11.3: 图片主体拖拽 → 段内上下移动
+    // v1.14.x: 图片主体拖拽 → 自由定位（transform:translate 任意位置移动）
+    //   - 四角 __dc_img_handle 仍用于 resize；图片主体拖动 = 移动
+    //   - 未超过 4px 阈值视为点击，不改 transform
+    //   - 实时 applyTransform，并刷新 handles / popover 跟随（rect 已含位移）
+    //   - 松手后 markDirty + flashImgPosSaved 反馈；位置随 serializeContent 写回 + 草稿快照
+    //   - 段落级重排仍由 ⠿ 把手（FreeContentMover/DragReorder）提供
     function startDrag(e, img) {
       // 仅左键、不是在 handle 上
       if (e.button !== 0) return;
@@ -1439,53 +1511,27 @@
       const startX = e.clientX;
       const startY = e.clientY;
       let moved = false;
-      const parent = img.parentElement;
-      if (!parent) return;
-
-      // 找出当前段内所有可作为锚点的"块级兄弟"
-      const siblings = Array.from(parent.children).filter(c => c !== img);
+      const cur = parseTransform(img);
+      const startTx = cur.tx, startTy = cur.ty;
+      const others = cur.others;
 
       function onMove(ev) {
         const dx = ev.clientX - startX;
         const dy = ev.clientY - startY;
         if (!moved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) moved = true;
         if (!moved) return;
-        // 找到鼠标所在 sibling，在其上方/下方显示 dropzone
-        const target = siblings.find(s => {
-          const r = s.getBoundingClientRect();
-          return ev.clientY >= r.top && ev.clientY <= r.bottom;
-        });
-        clearDropzones();
-        if (!target) return;
-        const tr = target.getBoundingClientRect();
-        const isTopHalf = ev.clientY < tr.top + tr.height / 2;
-        const dz = document.createElement("div");
-        dz.className = isTopHalf ? "__dc_img_dropzone_top" : "__dc_img_dropzone_bottom";
-        dz.style.left = (window.scrollX + tr.left) + "px";
-        dz.style.top = (window.scrollY + (isTopHalf ? tr.top - 3 : tr.bottom - 3)) + "px";
-        dz.style.width = tr.width + "px";
-        document.body.appendChild(dz);
-        if (isTopHalf) dropzoneTop = dz; else dropzoneBottom = dz;
-      }
-      function onUp(ev) {
-        document.removeEventListener("mousemove", onMove);
-        document.removeEventListener("mouseup", onUp);
-        clearDropzones();
-        if (!moved) return; // 视为点击，不处理移动
-        // 找到 drop 目标并实际移动 DOM
-        const target = siblings.find(s => {
-          const r = s.getBoundingClientRect();
-          return ev.clientY >= r.top && ev.clientY <= r.bottom;
-        });
-        if (!target) return;
-        const tr = target.getBoundingClientRect();
-        const isTopHalf = ev.clientY < tr.top + tr.height / 2;
-        if (isTopHalf) parent.insertBefore(img, target);
-        else parent.insertBefore(img, target.nextSibling);
-        try { markDirty && markDirty(); } catch (_) {}
-        // 重新定位 handles & popover
+        applyTransform(img, startTx + dx, startTy + dy, others);
+        // 同步刷新 4 角 handle 与浮窗位置（getBoundingClientRect 已含 translate 位移）
         renderHandles(img);
         if (popover) renderPopover(img);
+      }
+      function onUp() {
+        document.removeEventListener("mousemove", onMove);
+        document.removeEventListener("mouseup", onUp);
+        if (!moved) return; // 视为点击，不处理移动
+        try { markDirty && markDirty(); } catch (_) {}
+        const fin = parseTransform(img);
+        flashImgPosSaved(fin.tx, fin.ty);
       }
       document.addEventListener("mousemove", onMove);
       document.addEventListener("mouseup", onUp);
@@ -1535,6 +1581,7 @@
         <button data-act="delete" class="__dc_danger" title="删除图片">🗑 删除</button>
         <span class="__dc_img_sep"></span>
         <button data-act="close" title="取消选择">✕</button>
+        <div id="__dc_img_pos_saved" class="__dc_img_pos_saved"></div>
       `;
       document.body.appendChild(popover);
 
@@ -1548,6 +1595,25 @@
         else if (act === "delete") deleteImage();
         else if (act === "close") deselectImage();
       });
+    }
+
+    // v1.14.x: 图片自由定位后的可见反馈——在图片浮窗下方闪出"✓ 位置已记录 X/Y"。
+    //   与 ElementPositioner.flashPosSaved 同风格，但作用于图片自己的浮窗。
+    function flashImgPosSaved(tx, ty) {
+      const row = (popover && popover.querySelector("#__dc_img_pos_saved"))
+        || document.getElementById("__dc_img_pos_saved");
+      if (!row) return;
+      const x = Math.round(tx), y = Math.round(ty);
+      if (x === 0 && y === 0) {
+        row.innerHTML = "↺ 已回到原始位置（偏移已清除）"
+          + '<span class="__dc_img_pos_sub">改动已进入自动保存，缓存进度见左下角状态栏</span>';
+      } else {
+        row.innerHTML = `✓ 位置已记录　X:<b>${x}</b>px　Y:<b>${y}</b>px`
+          + '<span class="__dc_img_pos_sub">将自动缓存为草稿快照（≠ 写回原文件，可在 DocCenter 历史中找回）</span>';
+      }
+      row.classList.add("__dc_img_pos_saved_show");
+      clearTimeout(row._hideT);
+      row._hideT = setTimeout(() => row.classList.remove("__dc_img_pos_saved_show"), 2800);
     }
 
     function pickFileAndReplace() {
@@ -2552,45 +2618,8 @@
     let popover = null;
     let pressTimer = null;
 
-    // 解析现有 transform：拿出 translate 部分，保留其他
-    function parseTransform(el) {
-      const t = (el.style.transform || "").trim();
-      let tx = 0, ty = 0;
-      let others = [];
-      if (!t) return { tx, ty, others: [] };
-      // 简单正则匹配各 transform 函数
-      const re = /(\w+)\(([^)]+)\)/g;
-      let m;
-      while ((m = re.exec(t)) !== null) {
-        const fn = m[1].toLowerCase();
-        const args = m[2].trim();
-        if (fn === "translate") {
-          // translate(Xpx, Ypx) 或 translate(Xpx)
-          const parts = args.split(/[\s,]+/);
-          tx = parseFloat(parts[0]) || 0;
-          ty = parts.length > 1 ? (parseFloat(parts[1]) || 0) : 0;
-        } else if (fn === "translatex") {
-          tx = parseFloat(args) || 0;
-        } else if (fn === "translatey") {
-          ty = parseFloat(args) || 0;
-        } else {
-          others.push(m[0]);
-        }
-      }
-      return { tx, ty, others };
-    }
-
-    function applyTransform(el, tx, ty, others) {
-      const parts = others.slice();
-      if (tx !== 0 || ty !== 0) {
-        parts.unshift(`translate(${Math.round(tx)}px, ${Math.round(ty)}px)`);
-      }
-      el.style.transform = parts.join(" ").trim();
-      if (!el.style.transform) el.removeAttribute("style"); // 完全空的话清掉 style
-      else if (el.getAttribute("style") && el.getAttribute("style").trim() === "transform: ;") {
-        el.removeAttribute("style");
-      }
-    }
+    // v1.14.x: parseTransform / applyTransform 已提升为模块级共享 helper
+    //          （供 ImageEditor 自由定位复用），此处调用点不变，直接走外层定义。
 
     function injectStyles() {
       if (document.getElementById("__dc_pos_styles")) return;
