@@ -8,6 +8,19 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.17.2 — Free-Mover Toolbar Close/Cancel · 浮动移动工具条增加取消/关闭
+*2026-06-10 · v1.17.2*
+
+**EN**
+- ✕ **Close/Cancel**: the floating "📦 Move here / 📐 Float" toolbar (`#__dc_fm_toolbar`, shown after selecting text) now has an explicit ✕ button that clears the selection and hides the toolbar — previously it could only be dismissed implicitly (click elsewhere / ESC), with no obvious exit.
+- ℹ️ ShapeEditor (`#__dc_shape_popover`) already had a working ✕ (close + deselect outline); left unchanged.
+
+**中文**
+- ✕ **取消/关闭**：选中文字后弹出的「📦 拖到这里 / 📐 浮动定位」浮动工具条（`#__dc_fm_toolbar`）新增显式 ✕ 按钮，点击即清空选区并隐藏工具条——此前只能靠「点别处 / ESC」隐式关闭，缺少明确退出路径。
+- ℹ️ 形状编辑面板（`#__dc_shape_popover`）的 ✕（关闭 + 取消选中描边）本就完整，未改动。
+
+---
+
 ## v1.17.1 — Multi-Select Toolbar Selection Isolation Fix · 多选工具栏选词隔离修复
 *2026-06-10 · v1.17.1*
 

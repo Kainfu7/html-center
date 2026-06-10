@@ -4223,6 +4223,13 @@
       .__dc_fm_btn:active { cursor: grabbing; }
       .__dc_fm_btn.__dc_fm_float_btn { cursor: pointer; }
       .__dc_fm_btn.__dc_fm_float_btn:active { cursor: pointer; }
+      /* v1.17.2: 取消/关闭按钮——清选区并隐藏工具条，给浮动工具条一个明确的退出路径 */
+      .__dc_fm_btn.__dc_fm_close_btn {
+        cursor: pointer; padding: 5px 8px; line-height: 1;
+        color: #b06a6a; background: #fbeaea; border-color: #e8c4c4; font-weight: 700;
+      }
+      .__dc_fm_btn.__dc_fm_close_btn:hover { background: #f6dada; color: #a33; }
+      .__dc_fm_btn.__dc_fm_close_btn:active { cursor: pointer; }
       .__dc_fm_ghost {
         position: fixed;
         pointer-events: none;
@@ -4301,7 +4308,8 @@
       toolbar.id = "__dc_fm_toolbar";
       toolbar.innerHTML =
         '<button class="__dc_fm_btn __dc_fm_drag_btn" type="button" title="按住拖动到任意位置（鼠标松手处即落点）">📦 拖到这里</button>' +
-        '<button class="__dc_fm_btn __dc_fm_float_btn" type="button" title="把选中内容变成可像图层一样自由飘的浮动元素，用方向键/X-Y 数字精确移动">📐 浮动定位</button>';
+        '<button class="__dc_fm_btn __dc_fm_float_btn" type="button" title="把选中内容变成可像图层一样自由飘的浮动元素，用方向键/X-Y 数字精确移动">📐 浮动定位</button>' +
+        '<button class="__dc_fm_btn __dc_fm_close_btn" type="button" title="取消选择并关闭 (Esc)">✕</button>';
       // mousedown 阻止默认行为以保留选区
       toolbar.addEventListener("mousedown", (e) => {
         if (e.target.closest(".__dc_fm_drag_btn")) {
@@ -4313,6 +4321,12 @@
           e.preventDefault();
           e.stopPropagation();
           setTimeout(enterFloatingMode, 0);
+        } else if (e.target.closest(".__dc_fm_close_btn")) {
+          // v1.17.2: 取消/关闭——清空文字选区 + 隐藏工具条（清选区后 selectionchange 会因选区空再次 hide，不会重弹）
+          e.preventDefault();
+          e.stopPropagation();
+          try { const s = window.getSelection(); if (s) s.removeAllRanges(); } catch (_) {}
+          hideToolbar();
         }
       }, true);
       document.body.appendChild(toolbar);

@@ -7,6 +7,43 @@
 
 ---
 
+## [v1.17.2] — 2026-06-10 · FreeContentMover 工具条补「取消 / 关闭」路径
+
+> 用户反馈（附两张截图）：浮动工具条「缺少取消选择和关闭的路径」。排查确认：图2 形状编辑面板（`#__dc_shape_popover`）已有可用 ✕——`closePopover` 同时移除选中描边 `__dc_shape_selected_outline` + 关闭面板，功能完整；图1 FreeContentMover 的「📦 拖到这里 / 📐 浮动定位」工具条（`#__dc_fm_toolbar`）只能靠「点别处 / ESC / 选区清空」隐式消失，**无显式退出按钮**。本轮给图1 补显式 ✕。
+
+### 🔧 需求 / 方案 / 解法
+
+| 维度 | 内容 |
+|---|---|
+| 需求 | 浮动移动工具条要有明确的「取消选择 + 关闭」入口 |
+| 方案 | 在 `#__dc_fm_toolbar` 末尾增加 ✕ 按钮，点击 = 清空文字选区 + 隐藏工具条 |
+| 解法 | CSS 新增 `.__dc_fm_close_btn`（红色调，复用 `.__dc_fm_btn` 外形）；`innerHTML` 追加 ✕ 按钮；`mousedown`（capture）新增 close 分支 |
+
+### 🔧 改动文件
+
+- `saver-runtime.js`（`FreeContentMover`）
+  - `STYLES`：新增 `.__dc_fm_close_btn` / `:hover` / `:active` 样式（红色调以区分功能按钮）。
+  - `ensureToolbar` 的 `innerHTML`：在「拖到这里 / 浮动定位」之后追加 `<button class="__dc_fm_close_btn">✕</button>`。
+  - toolbar `mousedown`（capture 阶段）：新增 `.__dc_fm_close_btn` 分支——`preventDefault` + `stopPropagation` + `window.getSelection().removeAllRanges()` + `hideToolbar()`。
+
+### 🤔 设计决策
+
+- **为何走 `mousedown` 而非 `click`？** 工具条交互统一在 capture 阶段的 `mousedown` 处理（drag / float 都在此），保持一致；`preventDefault` 防止按钮夺焦干扰。
+- **清选区会不会触发 `selectionchange` 重新弹出？** 不会——清空后选区 `isCollapsed`，`showToolbar` 内即 `hideToolbar`，闭环安全。
+- **ShapeEditor 为何不动？** 其 ✕ → `closePopover`（4134）已移除 `__dc_shape_selected_outline` 并关闭面板，「取消选择 + 关闭」本就完整。
+
+### ✅ 验证
+
+机器可验证（已通过）：
+- [x] IDE LSP 语法检查 0 错误
+- [x] 运行中服务 serve：`.__dc_fm_close_btn` 的 CSS(4227)/HTML(4312)/`mousedown` 分支(4324) 均到位
+
+待浏览器实测（硬刷新后）：
+- [ ] 选中文字 → 工具条出现 ✕ → 点 ✕ → 选区被清空、工具条消失
+- [ ] ✕ 不影响「📦 拖到这里 / 📐 浮动定位」原有功能
+
+---
+
 ## [v1.17.1] — 2026-06-10 · 修复：多选工具栏可被划词选中（根治——移出可编辑流）
 
 > 用户反馈（附截图）：选取对象后唤起的多选工具栏「能被选中」，犯了此前提过的同类问题。用户精准诊断根因：「它和上面的元素是同级的，所以能被鼠标选词，导致没办法触发清空功能」。
