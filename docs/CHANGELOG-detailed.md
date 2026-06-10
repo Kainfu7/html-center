@@ -7,6 +7,40 @@
 
 ---
 
+## [v1.16.2] — 2026-06-10 · 点选不再误触文字选区
+
+> 用户反馈：`Shift+点击` 选元素时偶发"变成鼠标选择文字段"（蓝色文字高亮）。
+
+### 🔧 问题 / 根因 / 解法
+
+| 维度 | 内容 |
+|---|---|
+| 问题 | `Shift+点击` 多选时偶发触发浏览器原生文字选区 |
+| 根因 | 在 `contenteditable` 内，`Shift+click` 的默认行为是"从光标扩展选择到点击处"，且选区在 **mousedown 时即开始形成**；此前只在 `click` 阶段 `clearTextSelection`，来不及/会闪现 |
+| 解法 | 在 **mousedown(capture)** 阶段：若 `e.shiftKey`（且非 UI），直接 `e.preventDefault()` 并 return，从源头阻止浏览器扩展文字选区；`preventDefault(mousedown)` 不影响 `click` 触发，故加减选逻辑照常。`click` 内仍保留 `clearTextSelection` 作双保险 |
+
+### 🔧 改动文件
+
+- `saver-runtime.js` · `MultiSelect` init 的 `mousedown` 监听：新增 Shift 分支 `preventDefault`；版本号 v1.16.2。
+
+### 🤔 设计决策
+
+- **为什么在 mousedown 而非 click 处理？** 文字选区在 mousedown→mouseup 间就形成了，click 阶段清理只能"事后擦除"，会闪现且偶有残留；mousedown 源头拦截最干净。
+- **会影响正常文字编辑吗？** 不会。只拦截 `Shift+点击`（多选手势）；无修饰键点击照常定位光标、编辑文字。
+- **不需要把按钮改成图片**：问题不在清空按钮，而在点选手势触发了文字选区；根治手势即可，工具条「✕ 清空 / 🗑 删除」保持不变。
+
+### ✅ 验证
+
+机器可验证（已通过）：
+- [x] IDE LSP 语法检查 0 错误
+- [x] 运行中服务 serve 含 `MultiSelect v1.16.2` 与 mousedown Shift 拦截
+
+待浏览器实测（硬刷新后 Console 应显示 v1.16.2）：
+- [ ] `Shift+点击` 选元素时不再出现蓝色文字选中
+- [ ] 加减选、群组移动、删除、取消等照常
+
+---
+
 ## [v1.16.1] — 2026-06-10 · 取消选取修复 + 文字可移动
 
 > 用户反馈：点选可用，但缺"取消选取"，且文字拖不动。本补丁修两点。

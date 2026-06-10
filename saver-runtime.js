@@ -5028,12 +5028,15 @@
       ensureStyles();
       buildBar();
 
-      // v1.16.0: mousedown(capture)——无修饰键命中已选元素=群组拖动；点选区外=取消多选。
-      //   框选已移除，多选改为 Shift+点击（见下方 click 监听）。
+      // v1.16.0/.2: mousedown(capture)——
+      //   · Shift+点击 = 多选手势：在 mousedown 即 preventDefault，阻止浏览器借此「扩展文字选区」
+      //     （根治"点选时变成鼠标选择文字段"；click 不受影响，仍会触发加减选）
+      //   · 无修饰键命中已选元素 = 群组拖动；点选区外 = 取消多选
       document.addEventListener("mousedown", (e) => {
         if (e.button !== 0) return;
         if (e.target && e.target.closest && e.target.closest(UI_SEL)) return;
-        if (selected.length && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+        if (e.shiftKey) { e.preventDefault(); return; } // 阻止文字选区，交给 click 做加减选
+        if (selected.length && !e.metaKey && !e.ctrlKey) {
           const onSel = selected.some(el => el === e.target || (el.contains && el.contains(e.target)));
           if (onSel) { startGroupDrag(e); return; }
           clearSelection(); // 点到选区外 → 取消多选（不阻止后续，让文字编辑正常）
@@ -5074,7 +5077,7 @@
         else if (e.key === "Escape")     { clearSelection(); }
       }, true);
 
-      console.log("[saver] MultiSelect v1.16.1 ready (Shift+点击多选/再点取消 · 拖动/方向键群组移动[含文字] · Delete 删除)");
+      console.log("[saver] MultiSelect v1.16.2 ready (Shift+点击多选/再点取消[不选中文字] · 拖动/方向键群组移动[含文字] · Delete 删除)");
     }
 
     return { init, clear: clearSelection };

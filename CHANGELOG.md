@@ -8,6 +8,17 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.16.2 — No Stray Text Selection · 点选不再误选文字
+*2026-06-10 · v1.16.2*
+
+**EN**
+- 🧹 **Shift+click no longer starts a text selection**: prevented at `mousedown`, so multi-select clicks stay clean (no blue text highlight); `click` still toggles selection as before
+
+**中文**
+- 🧹 **`Shift+点击` 不再触发选中文字段**：在 `mousedown` 阶段就阻止浏览器扩展文字选区，多选点击保持干净（不出现蓝色文字高亮）；`click` 仍正常加减选
+
+---
+
 ## v1.16.1 — Deselect + Movable Text · 取消选取 + 文字可移动
 *2026-06-10 · v1.16.1*
 
