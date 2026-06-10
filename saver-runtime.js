@@ -5360,6 +5360,15 @@
         else cloneBody.removeAttribute("style");
       }
     }
+    // v1.17.3: 兜底剔除所有 id 以 __dc_ 开头的注入 UI——防显式清单遗漏（如 #__dc_fm_toolbar /
+    //   #__dc_shape_popover / #__dc_anno_popover / #__dc_anno_trigger / 各模块动态 <style> 等常驻或
+    //   动态浮层残留进分享产物）。
+    //   ⚠️ 批注标记 <mark class="__dc_annotation" id="__dc_anno_..."> 也带 __dc_ id，但它是用户内容
+    //   （surroundContents 包裹着被批注的原文），必须排除，否则会连原文一起误删 → 数据丢失。
+    clone.querySelectorAll('[id^="__dc_"]').forEach(n => {
+      if (n.classList && n.classList.contains("__dc_annotation")) return; // 保留用户批注标记及其原文
+      try { n.remove(); } catch (_) {}
+    });
     // 兜底：彻底清理所有 __dc_ 开头的 class（防止遗漏）
     clone.querySelectorAll("[class]").forEach(n => {
       const cls = (n.getAttribute("class") || "").split(/\s+/).filter(c => c && !c.startsWith("__dc_"));

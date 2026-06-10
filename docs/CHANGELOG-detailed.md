@@ -7,6 +7,45 @@
 
 ---
 
+## [v1.17.3] — 2026-06-10 · 导出纯净度：兜底清除残留注入 UI（批注安全）
+
+> 承接 v1.17.2 的分享话题排查时发现：`serializeContent` 的 UI 剔除是「逐个 id 列举」，遗漏了若干以 id 注入、常驻或动态的浮层（最典型 `#__dc_fm_toolbar` 一旦用户选过词就常驻 `body`），会以隐形节点残留进保存 / 分享产物。
+
+### 🔧 需求 / 方案 / 解法
+
+| 维度 | 内容 |
+|---|---|
+| 需求 | 保存 / 分享产物里不应残留任何 DocCenter 注入的 UI 节点与样式 |
+| 方案 | 在显式剔除之后加一道 `[id^="__dc_"]` 兜底全清，覆盖所有遗漏；但必须排除批注标记 |
+| 解法 | `clone.querySelectorAll('[id^="__dc_"]')` 遍历 `remove`，遇 `.__dc_annotation` 跳过 |
+
+### ⚠️ 关键安全点（重要）
+
+> 批注标记在 `createAnnotation` 里 `mark.id = genId()`（`genId` 返回 `__dc_anno_N_ts`），即批注 `<mark>` **也带 `__dc_` 前缀 id**，且 `surroundContents` 包裹着被批注的**用户原文**。若兜底无差别 `remove`，会连用户原文一起删除 → **数据丢失**。故显式 `if (contains('__dc_annotation')) return` 排除。其它带 `__dc_` id 的都是纯 UI（工具栏 / 浮窗 / `<style>`），可安全删。`__dc_fm_floating`（浮动定位包裹）是 class 非 id，不受影响。
+
+### 🔧 改动文件
+
+- `saver-runtime.js` · `serializeContent`（body 样式清理之后、class 兜底之前）
+  - 新增 `[id^="__dc_"]` 兜底剔除，遍历 `remove`，排除 `.__dc_annotation`。
+
+### 🤔 设计决策
+
+- **为何保留原有「逐个 id 列举」剔除？** 幂等无害；且部分条目还顺带做 class 移除（`.__dc_ms_on` / `.__dc_pos_selected` 等是**用户内容元素**上的高亮 class——只清 class 不删元素），不能用兜底替代。兜底只负责「删元素」。
+- **为何兜底比列举更可靠？** 今后新增浮层模块时无需记得回来补剔除清单，`[id^="__dc_"]` 自动覆盖（前提：继续遵守 `__dc_` id 命名约定）。
+- **批注产物形态不变**：批注 `<mark>` 仍保留（id + data-note + tooltip span），与既有行为一致。
+
+### ✅ 验证
+
+机器可验证（已通过）：
+- [x] IDE LSP 语法检查 0 错误
+- [x] 运行中服务 serve：兜底剔除 + 批注保护分支(5369) 到位
+
+待浏览器实测（硬刷新后）：
+- [ ] 用过选词 / 浮动定位 / 形状编辑后保存，导出 HTML 不含任何 `#__dc_` 节点与 `__dc_` `<style>`
+- [ ] 已添加的批注（原文 + data-note）在产物中完整保留，未被误删
+
+---
+
 ## [v1.17.2] — 2026-06-10 · FreeContentMover 工具条补「取消 / 关闭」路径
 
 > 用户反馈（附两张截图）：浮动工具条「缺少取消选择和关闭的路径」。排查确认：图2 形状编辑面板（`#__dc_shape_popover`）已有可用 ✕——`closePopover` 同时移除选中描边 `__dc_shape_selected_outline` + 关闭面板，功能完整；图1 FreeContentMover 的「📦 拖到这里 / 📐 浮动定位」工具条（`#__dc_fm_toolbar`）只能靠「点别处 / ESC / 选区清空」隐式消失，**无显式退出按钮**。本轮给图1 补显式 ✕。

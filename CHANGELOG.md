@@ -8,6 +8,19 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.17.3 — Export Purity: Sweep Residual UI · 导出纯净度：兜底清除残留 UI
+*2026-06-10 · v1.17.3*
+
+**EN**
+- 🧹 **Cleaner output**: `serializeContent` now sweeps *all* injected UI via `[id^="__dc_"]` as a safety net — the removal list used to be enumerated id-by-id and missed always-on/dynamic floaters (e.g. `#__dc_fm_toolbar`, `#__dc_shape_popover`, `#__dc_anno_popover`, per-module `<style>`), which could linger (invisibly) in saved/shared HTML.
+- 🛡️ **Annotation-safe**: annotation marks `<mark class="__dc_annotation" id="__dc_anno_...">` also carry a `__dc_` id but wrap the user's original text — explicitly excluded from the sweep to avoid deleting content.
+
+**中文**
+- 🧹 **产物更干净**：`serializeContent` 新增 `[id^="__dc_"]` 兜底清除**所有**注入 UI——此前是逐个 id 列举，漏掉了常驻/动态浮层（如 `#__dc_fm_toolbar`、`#__dc_shape_popover`、`#__dc_anno_popover`、各模块动态 `<style>`），它们可能（隐形地）残留进保存/分享的 HTML。
+- 🛡️ **批注安全**：批注标记 `<mark class="__dc_annotation" id="__dc_anno_...">` 也带 `__dc_` id，但它包裹着用户原文——已显式排除，避免误删内容。
+
+---
+
 ## v1.17.2 — Free-Mover Toolbar Close/Cancel · 浮动移动工具条增加取消/关闭
 *2026-06-10 · v1.17.2*
 
