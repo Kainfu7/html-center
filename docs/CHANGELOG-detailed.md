@@ -7,6 +7,56 @@
 
 ---
 
+## [v1.17.0] — 2026-06-10 · 多选第二期：对齐 / 等距分布 / 批量样式
+
+> 用户需求：在多选工具条 `#__dc_ms_bar` 上扩展「对齐 + 等距分布 + 批量改样式」三组能力。上一批已完成工具条样式扩展（p2-style）与 UI/事件分发（p2-ui），本批补齐被调用却尚未定义的 4 个核心函数并收尾。
+
+### 🔧 需求 / 方案 / 解法
+
+| 维度 | 内容 |
+|---|---|
+| 需求 | 多选状态下支持 6 种对齐（左/水平居中/右/顶/垂直居中/底）、2 种等距分布（水平/垂直）、批量字号 ±、批量文字色/背景色 |
+| 方案 | 对齐/分布**不直接改 left/top**，复用项目既有「叠加 translate 偏移」机制（与群组拖动、方向键微调一致），保证撤销栈/草稿快照自动生效；批量样式以 important inline 写入压过页面 CSS |
+| 解法 | 新增 `collectGeo()`（统一 ensureMovable→测 rect→读 transform）+ `alignSelected/distributeSelected/bumpFontSize/applyElStyle`，复用 `parseTransform/applyTransform`，含 ≥2/≥3 守卫与字号下限保护 |
+
+### ⚠️ 本轮修复记录（重要）
+
+> 上一批 p2-ui 已把 `alignSelected/distributeSelected/bumpFontSize/applyElStyle` 的**调用**写入了 click/input 事件分发（`saver-runtime.js` 第 4946–4958 行），但这 4 个函数的**定义从未写入**。该状态下用户点击任一对齐/分布/字号按钮或拖动取色器都会立刻抛 `ReferenceError: xxx is not defined`。本轮补回全部定义，read_file 读盘 + search_content + lint + curl 四重确认定义与调用均到位、0 错误。（这是继 v1.16.4 之后第二次"调用先于定义"问题，后续实现新交互务必定义与调用同批落盘。）
+
+### 🔧 改动文件
+
+- `saver-runtime.js`（`MultiSelect` IIFE 内，`nudgeGroup` 之后、`startMarquee` 之前，约 5025–5100 行）
+  - 新增 `collectGeo()`：先对全部 `selected` 调 `ensureMovable`，再统一 `getBoundingClientRect()` + `parseTransform`，返回 `{el, r, tx, ty, others}[]`。
+  - 新增 `alignSelected(type)`：type ∈ left/hcenter/right/top/vcenter/bottom；左/右/顶/底对齐到集合极值边，水平/垂直居中对齐到整体包围盒中心；delta 叠加到 translate 后 `applyTransform`。
+  - 新增 `distributeSelected(axis)`：axis ∈ h/v；按中心排序，首尾固定，`step=(last−first)/(n−1)`，中间元素中心等距。
+  - 新增 `bumpFontSize(delta)`：读 `getComputedStyle().fontSize`，新值 `Math.max(8, cur+delta)`，important 写回。
+  - 新增 `applyElStyle(prop, value, label)`：批量 `setProperty(prop,value,"important")`（文字色/背景色）。
+
+### 🤔 设计决策
+
+- **为什么先统一 ensureMovable，再统一测 rect，最后统一 apply（三段式）？** `ensureMovable` 会把 `display:inline` 改为 `inline-block`，这本身可能引起元素几何变化；若"边测边改"，前面元素的 display 改动会让后续元素 rect 漂移，导致对齐错位。先把全部元素 ensureMovable 到位、几何稳定后再统一测量，才能保证 delta 计算准确。
+- **为什么对齐/分布走 translate 偏移而非改 left/top？** 项目所有对象移动（群组拖动 `startGroupDrag`、方向键 `nudgeGroup`）都基于 transform translate，撤销栈与草稿快照都围绕它。沿用同一机制使对齐/分布天然纳入撤销/快照，零额外适配。
+- **delta 相对量为何可叠加？** `delta = 目标视觉位 − 当前视觉位`，而 `getBoundingClientRect` 已含当前 translate 的效果，故 `新 tx = 旧 tx + delta` 必然把元素移到目标位，无需关心元素原始基线。
+- **居中/分布的参照？** 居中用所选整体包围盒中心（min/max 求中点）；分布固定首尾两个中心、中间等距，符合主流设计工具直觉。
+- **守卫与下限？** 对齐 <2、分布 <3 时 toast 提示并 return（避免无意义操作/除零）；字号下限 8px 防止缩到不可见。
+- **批量样式为何 important？** 对齐 v1.14.3 既有策略，确保压过页面原有 CSS 选择器，所见即所得。
+- **保存污染？** 仅操作用户选中的真实内容元素；`__dc_` 浮层 UI 在 `serializeContent` 已按 id 剔除，本期不引入新 UI、不影响保存输出。
+
+### ✅ 验证
+
+机器可验证（已通过）：
+- [x] IDE LSP 语法检查 0 错误
+- [x] read_file/search_content 确认 `function collectGeo/alignSelected/distributeSelected/bumpFontSize/applyElStyle`（5025–5094 行）真正落盘
+- [x] 运行中服务 serve 含 4 个 `function` 定义 + `collectGeo` + 全部调用点（alignSelected×1 / applyElStyle×2 / bumpFontSize×2 / distributeSelected×2）
+
+待浏览器实测（硬刷新后）：
+- [ ] 多选 ≥2 个对象，点对齐 6 键各方向正确；<2 个时 toast 提示而非报错
+- [ ] 多选 ≥3 个对象，水平/垂直等距分布正确；<3 个时 toast 提示
+- [ ] 字号 A−/A+ 步进生效、不低于 8px；文字色/背景色取色器实时应用
+- [ ] 编辑器整体正常启动（ReferenceError 已消除）；保存后源文件不含任何 `__dc_` UI 残留
+
+---
+
 ## [v1.16.4] — 2026-06-10 · 统一隔离所有唤起的浮层 UI（推广 v1.16.3 规则）
 
 > 用户要求：把 v1.16.3 给多选工具条的"脱离可编辑/不可选词"规则，推广到**所有** DocCenter 唤起的浮层工具。逐个改易遗漏，故改为一套**统一机制**，在创建任何 UI 之前启动，自动覆盖已存在 + 后续动态唤起的全部 `__dc_` UI。

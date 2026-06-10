@@ -8,6 +8,25 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.17.0 — Multi-Select Align · Distribute · Batch Style · 多选对齐/分布/批量样式
+*2026-06-10 · v1.17.0*
+
+**EN**
+- 📐 **Align (6)**: left / h-center / right / top / v-center / bottom for the multi-select toolbar (needs ≥2 objects)
+- 🪜 **Distribute (2)**: even horizontal / vertical spacing (needs ≥3 objects) — first & last fixed, middles equally spaced by center
+- 🎨 **Batch style**: font-size A−/A+ (step 2px, min 8px), text color & background color pickers (live apply)
+- 🐞 **Crash fix**: defined the 4 functions (`alignSelected/distributeSelected/bumpFontSize/applyElStyle`) that were already *called* but never *defined* — eliminating the `ReferenceError` on clicking align/distribute/font/color
+- ♻️ Align/distribute reuse the existing "overlay translate offset" mechanism (`parseTransform/applyTransform`), consistent with group-drag & arrow-nudge, so undo & draft snapshots work automatically
+
+**中文**
+- 📐 **对齐（6）**：左 / 水平居中 / 右 / 顶 / 垂直居中 / 底（需选中 ≥2 个对象）
+- 🪜 **等距分布（2）**：水平 / 垂直等距（需 ≥3 个）——首尾固定，中间按中心等距分布
+- 🎨 **批量样式**：字号 A−/A+（步进 2px，下限 8px）、文字色 / 背景色取色器（实时应用）
+- 🐞 **崩溃修复**：补回 4 个"已被调用但从未定义"的函数（`alignSelected/distributeSelected/bumpFontSize/applyElStyle`），消除点击对齐/分布/字号/取色器时必现的 `ReferenceError`
+- ♻️ 对齐/分布复用既有"叠加 translate 偏移"机制（`parseTransform/applyTransform`），与群组拖动、方向键微调一致，撤销栈/草稿快照自动生效
+
+---
+
 ## v1.16.4 — Universal UI Isolation · 所有浮层工具统一隔离
 *2026-06-10 · v1.16.4*
 

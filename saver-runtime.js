@@ -4730,6 +4730,7 @@
         #__dc_ms_bar {
           position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
           z-index: 2147483643; display: none; align-items: center; gap: 8px;
+          flex-wrap: wrap; max-width: calc(100vw - 32px); justify-content: center;
           user-select: none; -webkit-user-select: none;
           padding: 8px 12px; border-radius: 12px;
           background: linear-gradient(135deg,#4C1D95,#5B21B6); color: #fff;
@@ -4747,6 +4748,10 @@
         #__dc_ms_bar button.__dc_ms_danger:hover { background: #DC2626; border-color:#DC2626; }
         #__dc_ms_bar .__dc_ms_hint { color:#C4B5FD; font-size:10.5px; }
         #__dc_ms_bar .__dc_ms_hint kbd { background: rgba(255,255,255,0.14); padding:1px 5px; border-radius:3px; font-size:10px; }
+        #__dc_ms_bar .__dc_ms_grp { display:inline-flex; align-items:center; gap:3px; }
+        #__dc_ms_bar .__dc_ms_lbl { color:#C4B5FD; font-size:11px; padding:0 1px; white-space:nowrap; }
+        #__dc_ms_bar button.__dc_ms_ico { padding:5px 7px; font-size:13px; line-height:1; min-width:28px; }
+        #__dc_ms_bar .__dc_ms_color { width:26px; height:24px; padding:0; border:1px solid rgba(255,255,255,0.3); border-radius:6px; background:none; cursor:pointer; vertical-align:middle; }
       `;
       document.head.appendChild(s);
     }
@@ -4896,18 +4901,61 @@
       bar.innerHTML = `
         <span class="__dc_ms_count">已选 <b>0</b> 个对象</span>
         <span class="__dc_ms_sep"></span>
+        <span class="__dc_ms_grp">
+          <span class="__dc_ms_lbl">对齐</span>
+          <button class="__dc_ms_ico" data-ms="align-left" title="左对齐">⬅</button>
+          <button class="__dc_ms_ico" data-ms="align-hcenter" title="水平居中">⬌</button>
+          <button class="__dc_ms_ico" data-ms="align-right" title="右对齐">➡</button>
+          <button class="__dc_ms_ico" data-ms="align-top" title="顶对齐">⬆</button>
+          <button class="__dc_ms_ico" data-ms="align-vcenter" title="垂直居中">⬍</button>
+          <button class="__dc_ms_ico" data-ms="align-bottom" title="底对齐">⬇</button>
+        </span>
+        <span class="__dc_ms_grp">
+          <span class="__dc_ms_lbl">分布</span>
+          <button class="__dc_ms_ico" data-ms="dist-h" title="水平等距分布（≥3 个）">⇿</button>
+          <button class="__dc_ms_ico" data-ms="dist-v" title="垂直等距分布（≥3 个）">⇕</button>
+        </span>
+        <span class="__dc_ms_grp">
+          <span class="__dc_ms_lbl">字号</span>
+          <button class="__dc_ms_ico" data-ms="font-dec" title="减小字号">A−</button>
+          <button class="__dc_ms_ico" data-ms="font-inc" title="增大字号">A+</button>
+        </span>
+        <span class="__dc_ms_grp">
+          <span class="__dc_ms_lbl">字色</span>
+          <input type="color" class="__dc_ms_color" data-ms="color" title="批量文字颜色" value="#222222">
+          <span class="__dc_ms_lbl">底色</span>
+          <input type="color" class="__dc_ms_color" data-ms="bg" title="批量背景色" value="#ffffff">
+        </span>
+        <span class="__dc_ms_sep"></span>
         <button data-ms="delete" class="__dc_ms_danger" title="删除所选（Delete）">🗑 删除</button>
         <button data-ms="clear" title="清空选择（Esc）">✕ 清空</button>
         <span class="__dc_ms_sep"></span>
-        <span class="__dc_ms_hint"><kbd>Shift</kbd>+点击 多选（容器/图片/文字）· 拖动整体移动 · <kbd>方向键</kbd>微调 · <kbd>Delete</kbd>删除</span>
+        <span class="__dc_ms_hint"><kbd>Shift</kbd>+点击多选 · 拖动移动 · 对齐需≥2 · 分布需≥3</span>
       `;
-      bar.addEventListener("mousedown", e => { e.stopPropagation(); e.preventDefault(); }); // 防在工具条上起文字选区/夺焦（不影响按钮 click）
+      // v1.17.0: 取色器需要正常聚焦/弹出，故 input 上的 mousedown 不 preventDefault（其余区域仍防选词/夺焦）
+      bar.addEventListener("mousedown", e => {
+        e.stopPropagation();
+        if (!(e.target && e.target.closest && e.target.closest("input"))) e.preventDefault();
+      });
       bar.addEventListener("click", e => {
         const btn = e.target.closest("button"); if (!btn) return;
         e.stopPropagation();
         const act = btn.getAttribute("data-ms");
         if (act === "delete") deleteSelected();
         else if (act === "clear") clearSelection();
+        else if (act && act.indexOf("align-") === 0) alignSelected(act.slice(6));
+        else if (act === "dist-h") distributeSelected("h");
+        else if (act === "dist-v") distributeSelected("v");
+        else if (act === "font-dec") bumpFontSize(-2);
+        else if (act === "font-inc") bumpFontSize(2);
+      });
+      // v1.17.0: 取色器实时应用（input 事件）——批量改文字色 / 背景色
+      bar.addEventListener("input", e => {
+        const inp = e.target.closest("input[type=color]"); if (!inp) return;
+        e.stopPropagation();
+        const act = inp.getAttribute("data-ms");
+        if (act === "color") applyElStyle("color", inp.value, "文字颜色");
+        else if (act === "bg") applyElStyle("background-color", inp.value, "背景色");
       });
       document.body.appendChild(bar);
     }
@@ -4962,6 +5010,92 @@
     function nudgeGroup(dx, dy) {
       selected.forEach(el => { ensureMovable(el); const t = parseTransform(el); applyTransform(el, t.tx + dx, t.ty + dy, t.others); });
       try { markDirty && markDirty(); } catch (_) {}
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // v1.17.0: 对齐 / 等距分布 / 批量样式
+    //   设计：对齐/分布不直接改 left/top，而是沿用项目既有「叠加 translate 偏移」机制——
+    //     用 getBoundingClientRect() 测当前视觉位，delta = 目标位 − 当前位，新 tx = 旧 tx + delta，
+    //     复用 parseTransform/applyTransform，与群组拖动/方向键微调行为一致（撤销栈/草稿快照自动生效）。
+    //   关键约束：必须「先统一 ensureMovable → 再统一测 rect → 最后统一 apply」三段处理，
+    //     因 ensureMovable 会把 inline 改 inline-block（否则 transform 不生效），边测边改会让后续元素漂移。
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    // 统一收集：先全部 ensureMovable，再统一测 rect + 读 transform（避免测量错位）
+    function collectGeo() {
+      selected.forEach(ensureMovable);
+      return selected.map(el => {
+        const r = el.getBoundingClientRect();
+        const t = parseTransform(el);
+        return { el, r, tx: t.tx, ty: t.ty, others: t.others };
+      });
+    }
+
+    // 对齐：type ∈ left|hcenter|right|top|vcenter|bottom
+    function alignSelected(type) {
+      if (selected.length < 2) { try { toast && toast("ℹ 对齐需选中至少 2 个对象"); } catch (_) {} return; }
+      const items = collectGeo();
+      const lefts = items.map(i => i.r.left), rights = items.map(i => i.r.right);
+      const tops = items.map(i => i.r.top), bottoms = items.map(i => i.r.bottom);
+      const minL = Math.min(...lefts), maxR = Math.max(...rights);
+      const minT = Math.min(...tops), maxB = Math.max(...bottoms);
+      const cx = (minL + maxR) / 2, cy = (minT + maxB) / 2;
+      items.forEach(it => {
+        let dx = 0, dy = 0;
+        const r = it.r;
+        if (type === "left") dx = minL - r.left;
+        else if (type === "right") dx = maxR - r.right;
+        else if (type === "hcenter") dx = cx - (r.left + r.right) / 2;
+        else if (type === "top") dy = minT - r.top;
+        else if (type === "bottom") dy = maxB - r.bottom;
+        else if (type === "vcenter") dy = cy - (r.top + r.bottom) / 2;
+        if (dx !== 0 || dy !== 0) applyTransform(it.el, it.tx + dx, it.ty + dy, it.others);
+      });
+      try { markDirty && markDirty(); } catch (_) {}
+      const NAME = { left: "左对齐", hcenter: "水平居中", right: "右对齐", top: "顶对齐", vcenter: "垂直居中", bottom: "底对齐" };
+      try { toast && toast(`⬚ 已${NAME[type] || "对齐"} ${selected.length} 个对象`); } catch (_) {}
+    }
+
+    // 等距分布：axis ∈ h|v（按中心排序，首尾固定，中间元素中心等距）
+    function distributeSelected(axis) {
+      if (selected.length < 3) { try { toast && toast("ℹ 等距分布需选中至少 3 个对象"); } catch (_) {} return; }
+      const items = collectGeo();
+      const center = it => axis === "h" ? (it.r.left + it.r.right) / 2 : (it.r.top + it.r.bottom) / 2;
+      const sorted = items.slice().sort((a, b) => center(a) - center(b));
+      const first = center(sorted[0]), last = center(sorted[sorted.length - 1]);
+      const step = (last - first) / (sorted.length - 1);
+      sorted.forEach((it, i) => {
+        if (i === 0 || i === sorted.length - 1) return; // 首尾固定
+        const target = first + step * i;
+        const delta = target - center(it);
+        if (delta !== 0) {
+          if (axis === "h") applyTransform(it.el, it.tx + delta, it.ty, it.others);
+          else applyTransform(it.el, it.tx, it.ty + delta, it.others);
+        }
+      });
+      try { markDirty && markDirty(); } catch (_) {}
+      try { toast && toast(`${axis === "h" ? "⇿ 水平" : "⇕ 垂直"}等距分布 ${selected.length} 个对象`); } catch (_) {}
+    }
+
+    // 批量字号：delta = +2 | -2，下限 8px，important 写回
+    function bumpFontSize(delta) {
+      if (!selected.length) return;
+      selected.forEach(el => {
+        let cur = 16;
+        try { cur = parseFloat(getComputedStyle(el).fontSize) || 16; } catch (_) {}
+        const next = Math.max(8, Math.round(cur + delta));
+        try { el.style.setProperty("font-size", next + "px", "important"); } catch (_) {}
+      });
+      try { markDirty && markDirty(); } catch (_) {}
+      try { toast && toast(`🅰 字号${delta > 0 ? "增大" : "减小"} → ${selected.length} 个对象`); } catch (_) {}
+    }
+
+    // 批量样式：prop ∈ color|background-color；important 写回压过页面 CSS
+    function applyElStyle(prop, value, label) {
+      if (!selected.length) return;
+      selected.forEach(el => { try { el.style.setProperty(prop, value, "important"); } catch (_) {} });
+      try { markDirty && markDirty(); } catch (_) {}
+      try { toast && toast(`🎨 已设置${label || prop} → ${selected.length} 个对象`); } catch (_) {}
     }
 
     // ── 框选 marquee（Alt+拖触发） ──
