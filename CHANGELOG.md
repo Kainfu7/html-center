@@ -8,6 +8,21 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.15.5 — Intersect-to-Select · 框选相交即选（彻底能选中）
+*2026-06-10 · v1.15.5*
+
+**EN**
+- 🎯 **Intersect-to-select**: since `candidateBlocks` already expands candidates down to object level (no full-page containers), the marquee now selects any object it touches — no more coverage threshold that made small boxes select nothing
+- 🧯 **Empty-candidate fallback**: if candidate detection returns nothing, it falls back to all leaf-level blocks so the marquee always has something to hit
+- 🔎 On miss, the toast directly shows candidate count + first tags (no need to open Console)
+
+**中文**
+- 🎯 **相交即选**：候选层已被 `candidateBlocks` 展开到对象级（不含整页容器），框选现在"碰到对象即选中"——去掉了让小框选不中东西的覆盖率门槛
+- 🧯 **空候选兜底**：万一候选识别为空，退化为所有叶子级块，保证框选总能命中
+- 🔎 未命中时 toast 直接显示候选数与前几个标签（无需开 Console）
+
+---
+
 ## v1.15.4 — Marquee Hit Rule Tuned · 框选命中规则修正（能选中卡片了）
 *2026-06-10 · v1.15.4*
 

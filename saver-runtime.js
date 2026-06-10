@@ -4842,6 +4842,15 @@
       return layer.filter((el, i) => layer.indexOf(el) === i && !tooBig(el)); // 去重 + 兜底排除整页容器
     }
 
+    // v1.15.5: 兜底候选——candidateBlocks 为空时，收集编辑根下所有「叶子级块」
+    //   （非 UI、非整页、且不包含其它候选），保证框选总能有可命中的对象。
+    function fallbackBlocks() {
+      const root = editableRoot();
+      if (!root) return [];
+      const all = Array.from(root.querySelectorAll("*")).filter(el => isBlockChild(el) && !tooBig(el));
+      return all.filter(el => !all.some(o => o !== el && el.contains(o)));
+    }
+
     // 点选 / 群组命中粒度——与框选完全一致（都基于 candidateBlocks）。
     //   返回包含 target 的那个候选对象；点页面背景（不属于任何对象）→ null。
     function blockOf(target) {
@@ -4956,7 +4965,9 @@
           activated = true;
           clearSelection();
           clearTextSelection();
-          cands = candidateBlocks().map(el => ({ el, r: el.getBoundingClientRect() }));
+          let list = candidateBlocks();
+          if (!list.length) list = fallbackBlocks(); // 候选为空 → 退化为所有叶子块，保证可命中
+          cands = list.map(el => ({ el, r: el.getBoundingClientRect() }));
           marquee = document.createElement("div");
           marquee.id = "__dc_ms_marquee";
           document.body.appendChild(marquee);
@@ -4967,19 +4978,12 @@
         marquee.style.left = x + "px"; marquee.style.top = y + "px";
         marquee.style.width = w + "px"; marquee.style.height = h + "px";
         const box = { left: x, top: y, right: x + w, bottom: y + h };
-        const boxArea = Math.max(1, w * h);
         cands.forEach(c => {
           const r = c.r;
-          const ix = Math.max(0, Math.min(r.right, box.right) - Math.max(r.left, box.left));
-          const iy = Math.max(0, Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top));
-          const inter = ix * iy;
-          if (inter <= 0) { c.el.classList.remove("__dc_ms_on"); return; }
-          const area = Math.max(1, (r.right - r.left) * (r.bottom - r.top));
-          // v1.15.4: 命中规则——
-          //   · 对象不比选框大太多(≤4倍面积) → 相交即选（轻松选中与框相近/更小的卡片）
-          //   · 对象远大于选框 → 才要求被框覆盖自身≥50%（继续挡住"框一角误选大容器/整页"）
-          const hit = (area <= boxArea * 4) || (inter >= area * 0.5);
-          c.el.classList.toggle("__dc_ms_on", hit);
+          // v1.15.5: 相交即选——候选层已由 candidateBlocks 展开为对象级（不含整页容器），
+          //   选框碰到对象即选中，最大化"选得中"；防整页交给候选层展开 + tooBig 过滤。
+          const overlap = !(r.right < box.left || r.left > box.right || r.bottom < box.top || r.top > box.bottom);
+          c.el.classList.toggle("__dc_ms_on", overlap);
         });
       }
       function onUp(ev) {
@@ -5002,7 +5006,10 @@
             toast && toast(`已框选 ${selected.length} 个：${d}${selected.length > 3 ? " …" : ""}`);
           } catch (_) {}
         } else {
-          try { toast && toast(`框选未命中（候选 ${cands.length} 个，详见 Console）`); } catch (_) {}
+          try {
+            const near = cands.slice(0, 3).map(c => descObj(c.el)).join("、");
+            toast && toast(`未命中：候选 ${cands.length} 个（${near || "无"}）`);
+          } catch (_) {}
         }
       }
       document.addEventListener("mousemove", onMove, true);
@@ -5060,7 +5067,7 @@
         else if (e.key === "Escape")     { clearSelection(); }
       }, true);
 
-      console.log("[saver] MultiSelect v1.15.4 ready (Alt+拖框选[相交即选/大块需覆盖50%] · Shift+点选 · 拖动/方向键群组移动 · Delete 删除)");
+      console.log("[saver] MultiSelect v1.15.5 ready (Alt+拖框选[相交即选] · Shift+点选 · 拖动/方向键群组移动 · Delete 删除)");
     }
 
     return { init, clear: clearSelection };
