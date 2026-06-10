@@ -7,6 +7,42 @@
 
 ---
 
+## [v1.16.3] — 2026-06-10 · 多选工具条脱离可编辑 + 保存防污染
+
+> 用户精准判断：多选工具条能被选词、清空点不动，根因是"它和页面元素同级、在可编辑根内"。核实属实，并连带发现保存时未剔除工具条的污染隐患。
+
+### 🔧 问题 / 根因 / 解法
+
+| # | 问题 | 根因 | 解法 |
+|---|---|---|---|
+| 1 | 工具条文字可被鼠标选词、✕清空/🗑删除 偶尔点不动 | `#__dc_ms_bar` 由 `appendChild` 挂在 `body` 下，而 `body` 是 `contenteditable="true"`，工具条**继承可编辑性** → 文字可选、点击易进入文字编辑而非按钮 click | 给工具条 `setAttribute("contenteditable","false")` 脱离编辑；CSS 加 `user-select:none`；`mousedown` 改为 `stopPropagation + preventDefault`（阻止起选区/夺焦，不影响按钮 click） |
+| 2 | 保存可能把工具条写进源文件 | `serializeContent` 剥离了 `#__dc_toolbar`/各 popover，但**漏了多选模块的 `#__dc_ms_bar`/`#__dc_ms_marquee`/`#__dc_ms_styles`** | `serializeContent` 补充 `remove` 这三者，并清除 `.__dc_ms_on` 高亮 class（虽 5206 通用 `__dc_` class 剥离已覆盖，仍显式清除更稳） |
+
+### 🔧 改动文件
+
+- `saver-runtime.js`
+  - `MultiSelect.buildBar`：工具条 `contenteditable="false"`；`mousedown` 加 `preventDefault`。
+  - `MultiSelect` 样式：`#__dc_ms_bar` 加 `user-select:none`。
+  - `serializeContent`：剔除 `#__dc_ms_bar`/`#__dc_ms_marquee`/`style#__dc_ms_styles` + 清 `.__dc_ms_on`。
+  - 版本号 v1.16.3。
+
+### 🤔 设计决策
+
+- **为什么用 `contenteditable=false` 而非逐按钮 preventDefault（顶部工具栏那样）？** 整体隔离最彻底——工具条整体不可编辑、不可选词，无需为每个子元素单独处理；与顶部工具栏的做法互补，效果更干净。
+- **保存剔除为何要显式列出而非只靠通用清理？** 通用清理只处理 `__dc_` 前缀的 class，不会删除"以 id 标识的 UI 元素"；UI 元素必须按 id 显式 `remove`，否则残留进源文件。
+
+### ✅ 验证
+
+机器可验证（已通过）：
+- [x] IDE LSP 语法检查 0 错误
+- [x] 运行中服务 serve 含 `MultiSelect v1.16.3` / 工具条 `contenteditable=false` / `user-select:none` / serializeContent 剔除 `#__dc_ms_bar, #__dc_ms_marquee`
+
+待浏览器实测（硬刷新后 Console 应显示 v1.16.3）：
+- [ ] 工具条文字无法被鼠标选中；✕清空 / 🗑删除 一点即生效
+- [ ] 保存后源文件中不含 `#__dc_ms_bar` 等多选 UI 残留
+
+---
+
 ## [v1.16.2] — 2026-06-10 · 点选不再误触文字选区
 
 > 用户反馈：`Shift+点击` 选元素时偶发"变成鼠标选择文字段"（蓝色文字高亮）。

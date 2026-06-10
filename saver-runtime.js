@@ -4730,6 +4730,7 @@
         #__dc_ms_bar {
           position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
           z-index: 2147483643; display: none; align-items: center; gap: 8px;
+          user-select: none; -webkit-user-select: none;
           padding: 8px 12px; border-radius: 12px;
           background: linear-gradient(135deg,#4C1D95,#5B21B6); color: #fff;
           border: 1px solid rgba(167,139,250,0.5); box-shadow: 0 12px 32px rgba(0,0,0,0.45);
@@ -4891,6 +4892,7 @@
     function buildBar() {
       bar = document.createElement("div");
       bar.id = "__dc_ms_bar";
+      bar.setAttribute("contenteditable", "false"); // v1.16.3: 脱离可编辑根，工具条文字不可选词、按钮可正常点击
       bar.innerHTML = `
         <span class="__dc_ms_count">已选 <b>0</b> 个对象</span>
         <span class="__dc_ms_sep"></span>
@@ -4899,7 +4901,7 @@
         <span class="__dc_ms_sep"></span>
         <span class="__dc_ms_hint"><kbd>Shift</kbd>+点击 多选（容器/图片/文字）· 拖动整体移动 · <kbd>方向键</kbd>微调 · <kbd>Delete</kbd>删除</span>
       `;
-      bar.addEventListener("mousedown", e => e.stopPropagation());
+      bar.addEventListener("mousedown", e => { e.stopPropagation(); e.preventDefault(); }); // 防在工具条上起文字选区/夺焦（不影响按钮 click）
       bar.addEventListener("click", e => {
         const btn = e.target.closest("button"); if (!btn) return;
         e.stopPropagation();
@@ -5077,7 +5079,7 @@
         else if (e.key === "Escape")     { clearSelection(); }
       }, true);
 
-      console.log("[saver] MultiSelect v1.16.2 ready (Shift+点击多选/再点取消[不选中文字] · 拖动/方向键群组移动[含文字] · Delete 删除)");
+      console.log("[saver] MultiSelect v1.16.3 ready (工具条已脱离可编辑 · Shift+点击多选/再点取消 · 拖动/方向键移动 · Delete 删除)");
     }
 
     return { init, clear: clearSelection };
@@ -5154,6 +5156,10 @@
     // html 模式：克隆当前 document 并移除 DocCenter 自己注入的元素
     const clone = document.documentElement.cloneNode(true);
     clone.querySelectorAll("#__dc_toolbar").forEach(n => n.remove());
+    // v1.16.3: 剔除多选工具条 / 选框 / 其样式 + 选中高亮 class（防污染源文件）
+    clone.querySelectorAll("#__dc_ms_bar, #__dc_ms_marquee").forEach(n => n.remove());
+    clone.querySelectorAll("style#__dc_ms_styles").forEach(n => n.remove());
+    clone.querySelectorAll(".__dc_ms_on").forEach(n => n.classList.remove("__dc_ms_on"));
     // v1.8.0: 剔除图片编辑器浮窗、色板、toast
     clone.querySelectorAll("#__dc_img_popover, #__dc_color_palette, #__dc_toast").forEach(n => n.remove());
     // v1.11.3: 剔除图片 resize handle 和 dropzone（防止保存到源文件）

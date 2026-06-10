@@ -8,6 +8,19 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.16.3 — Toolbar Isolated from Editing · 工具条脱离可编辑
+*2026-06-10 · v1.16.3*
+
+**EN**
+- 🧰 **Multi-select toolbar no longer editable/selectable**: it lives inside the `contenteditable` body, so it inherited editability — now set `contenteditable="false"` + `user-select:none` + `mousedown` preventDefault, so its text can't be selected and the ✕ Clear / 🗑 Delete buttons always click
+- 🧼 **Save no longer pollutes the file**: `serializeContent` now also strips `#__dc_ms_bar` / `#__dc_ms_marquee` / its `<style>` and the `__dc_ms_on` highlight class (previously the toolbar could be written into the saved HTML)
+
+**中文**
+- 🧰 **多选工具条脱离可编辑**：它挂在 `contenteditable` 的 body 内、继承了可编辑性——现设 `contenteditable="false"` + `user-select:none` + `mousedown` preventDefault，工具条文字不再被选词，✕清空 / 🗑删除 按钮稳定可点
+- 🧼 **保存不再污染源文件**：`serializeContent` 补充剔除 `#__dc_ms_bar` / `#__dc_ms_marquee` / 其 `<style>` 及 `__dc_ms_on` 高亮类（此前工具条可能被写进保存的 HTML）
+
+---
+
 ## v1.16.2 — No Stray Text Selection · 点选不再误选文字
 *2026-06-10 · v1.16.2*
 
