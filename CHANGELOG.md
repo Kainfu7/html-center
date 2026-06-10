@@ -8,6 +8,23 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.15.3 — Marquee Coverage Rule + Diagnostics · 框选覆盖率兜底 + 可诊断
+*2026-06-10 · v1.15.3*
+
+**EN**
+- 🛡️ **Coverage-based hit test**: an object is selected only when the marquee covers ≥55% of its own area — structurally prevents "drag a small box yet select a huge container / the whole page", no longer relying on perfect container detection
+- 🔎 **Diagnostic toast**: after marquee it shows what got selected (e.g. `div.ip-card ×3`), so mis-granularity can be reported precisely
+- 🏷️ **Version stamp v1.15.3** in console + **cache-bust** (`?v=mtime`) on the injected script, so you can confirm the latest code is actually running (hard-refresh the file)
+- 🔒 marquee element added to the UI allowlist
+
+**中文**
+- 🛡️ **覆盖率命中规则**：框选覆盖某对象 ≥55% 自身面积才选中——从结构上杜绝"框一小块却选中超大容器/整页"，不再依赖容器识别是否完美
+- 🔎 **诊断 toast**：框选后显示实际选中了什么（如 `div.ip-card ×3`），粒度不对可精准回报
+- 🏷️ console 打印 **版本号 v1.15.3** + 注入脚本加 **cache-bust**（`?v=mtime`），便于确认确实在跑最新代码（请对文件硬刷新）
+- 🔒 marquee 元素纳入 UI 白名单
+
+---
+
 ## v1.15.2 — Smart Object Granularity · 框选粒度真正修复
 *2026-06-10 · v1.15.2*
 

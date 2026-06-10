@@ -4709,7 +4709,7 @@
   //   第二期再加：对齐(左/中/右/上/中/下) + 等距分布 + 批量改样式。
   // ═══════════════════════════════════════════════════════════════════════════
   const MultiSelect = (function () {
-    const UI_SEL = "#__dc_toolbar, #__dc_ms_bar, #__dc_pos_popover, #__dc_img_popover, #__dc_block_popover, #__dc_color_palette, #__dc_more_menu, #__dc_rhythm_modal, #__dc_shape_popover, #__dc_fm_toolbar, #__dc_anno_popover, #__dc_anno_trigger, .__dc_anno_pop, .__dc_spacing_indicator";
+    const UI_SEL = "#__dc_toolbar, #__dc_ms_bar, #__dc_ms_marquee, #__dc_pos_popover, #__dc_img_popover, #__dc_block_popover, #__dc_color_palette, #__dc_more_menu, #__dc_rhythm_modal, #__dc_shape_popover, #__dc_fm_toolbar, #__dc_anno_popover, #__dc_anno_trigger, .__dc_anno_pop, .__dc_spacing_indicator";
     const MOVED = 4; // 区分点击 / 拖动的像素阈值
     let selected = [];
     let bar = null;
@@ -4861,6 +4861,16 @@
     function toggle(el) { isSelected(el) ? rm(el) : add(el); }
     function clearSelection() { selected.forEach(el => el.classList.remove("__dc_ms_on")); selected = []; renderBar(); }
     function clearTextSelection() { try { const s = window.getSelection(); if (s) s.removeAllRanges(); } catch (_) {} }
+    // v1.15.3: 选中对象概要（标签.首个类名），用于诊断 toast，便于用户回报"实际选中的是哪一层"
+    function descObj(el) {
+      if (!el || !el.tagName) return "?";
+      let cls = "";
+      if (el.className && typeof el.className === "string") {
+        const first = el.className.trim().split(/\s+/)[0];
+        if (first) cls = "." + first;
+      }
+      return el.tagName.toLowerCase() + cls;
+    }
 
     function renderBar() {
       if (!bar) return;
@@ -4959,7 +4969,13 @@
         const box = { left: x, top: y, right: x + w, bottom: y + h };
         cands.forEach(c => {
           const r = c.r;
-          const hit = !(r.right < box.left || r.left > box.right || r.bottom < box.top || r.top > box.bottom);
+          // v1.15.3: 覆盖率命中——元素被选框覆盖 ≥55% 自身面积才入选。
+          //   从根上杜绝"框一小块却选中比框大得多的容器/整页"，不再依赖容器识别是否完美。
+          const ix = Math.max(0, Math.min(r.right, box.right) - Math.max(r.left, box.left));
+          const iy = Math.max(0, Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top));
+          const inter = ix * iy;
+          const area = Math.max(1, (r.right - r.left) * (r.bottom - r.top));
+          const hit = inter > 0 && inter >= area * 0.55;
           c.el.classList.toggle("__dc_ms_on", hit);
         });
       }
@@ -4972,7 +4988,14 @@
         if (marquee) { marquee.remove(); marquee = null; }
         selected = cands.filter(c => c.el.classList.contains("__dc_ms_on")).map(c => c.el);
         renderBar();
-        if (selected.length) { try { toast && toast(`已框选 ${selected.length} 个对象`); } catch (_) {} }
+        if (selected.length) {
+          try {
+            const d = selected.slice(0, 3).map(descObj).join("、");
+            toast && toast(`已框选 ${selected.length} 个：${d}${selected.length > 3 ? " …" : ""}`);
+          } catch (_) {}
+        } else {
+          try { toast && toast("框选未命中对象（框需覆盖对象一半以上）"); } catch (_) {}
+        }
       }
       document.addEventListener("mousemove", onMove, true);
       document.addEventListener("mouseup", onUp, true);
@@ -5029,7 +5052,7 @@
         else if (e.key === "Escape")     { clearSelection(); }
       }, true);
 
-      console.log("[saver] MultiSelect v1.15.0 ready (Alt+拖框选 · Shift+点选 · 拖动/方向键群组移动 · Delete 删除)");
+      console.log("[saver] MultiSelect v1.15.3 ready (Alt+拖框选[覆盖率≥55%] · Shift+点选 · 拖动/方向键群组移动 · Delete 删除)");
     }
 
     return { init, clear: clearSelection };

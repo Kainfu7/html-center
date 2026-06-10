@@ -660,6 +660,13 @@ def inject_saver(html: str, file_path: str) -> str:
     import html as html_escape_mod
     safe_path = html_escape_mod.escape(file_path).replace('"', '&quot;')
 
+    # v1.15.3: cache-bust——用 saver-runtime.js 的 mtime 作版本参数，
+    #   保证文件一改、页面刷新即加载最新脚本（杜绝"改了不生效"的旧版残留）。
+    try:
+        _saver_v = int(os.path.getmtime(SAVER_JS))
+    except Exception:
+        _saver_v = 0
+
     snippet = (
         f'\n{SAVER_INJECT_MARKER}\n'
         '<script>\n'
@@ -669,7 +676,7 @@ def inject_saver(html: str, file_path: str) -> str:
         '  inIframe: window.self !== window.top\n'
         '};\n'
         '</script>\n'
-        '<script src="/saver-runtime.js" defer></script>\n'
+        f'<script src="/saver-runtime.js?v={_saver_v}" defer></script>\n'
     )
 
     # 不区分大小写查找 </body>
