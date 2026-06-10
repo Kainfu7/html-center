@@ -5387,6 +5387,38 @@
   }
 
   // ───────────────────────────────────────────────────────────────────────────
+  // v1.16.4: 统一隔离所有 DocCenter 唤起的浮层 UI（工具栏 / 各浮窗 / 色板 / 菜单 / 面板 / 批注…）
+  //   它们都 appendChild 到 contenteditable 的 body 内，默认继承可编辑性 → 文字会被选词、
+  //   点击易进入文字编辑而非按钮 click。统一规则：
+  //     ① 全局 CSS：所有 [id^="__dc_"] 容器及子树 user-select:none（input/textarea/可编辑输入除外）；
+  //     ② MutationObserver：给已存在 + 后续动态唤起的 __dc_ UI 根元素设 contenteditable="false"。
+  //   这些 UI 在 serializeContent 时按 id 剔除，不会污染源文件。
+  // ───────────────────────────────────────────────────────────────────────────
+  function installUIIsolation() {
+    if (document.getElementById("__dc_ui_isolation")) return;
+    const s = document.createElement("style");
+    s.id = "__dc_ui_isolation";
+    s.textContent =
+      '[id^="__dc_"], [id^="__dc_"] * { -webkit-user-select: none !important; user-select: none !important; }' +
+      '[id^="__dc_"] input, [id^="__dc_"] textarea, [id^="__dc_"] [contenteditable="true"] { -webkit-user-select: text !important; user-select: text !important; }';
+    (document.head || document.documentElement).appendChild(s);
+
+    const isolate = (el) => {
+      if (el && el.nodeType === 1 && el.id && el.id.indexOf("__dc_") === 0) {
+        if (el.getAttribute("contenteditable") !== "false") el.setAttribute("contenteditable", "false");
+      }
+    };
+    try { document.querySelectorAll('[id^="__dc_"]').forEach(isolate); } catch (_) {}
+    try {
+      const mo = new MutationObserver(muts => {
+        muts.forEach(m => m.addedNodes && m.addedNodes.forEach(isolate));
+      });
+      if (document.body) mo.observe(document.body, { childList: true });
+    } catch (_) {}
+    console.log("[saver] UI isolation ready (所有唤起的浮层工具不可选词/不可编辑)");
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
   // 启动
   // ───────────────────────────────────────────────────────────────────────────
   function boot() {
@@ -5402,6 +5434,7 @@
       return;
     }
     // html 模式（原逻辑）
+    installUIIsolation(); // v1.16.4: 须在创建工具栏/浮窗前启动，统一隔离所有唤起的浮层 UI
     injectMinimalToolbar();
     installSelectionTracker(); // v1.8.2
     AnnotationSystem.init();

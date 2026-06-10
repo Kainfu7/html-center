@@ -7,6 +7,50 @@
 
 ---
 
+## [v1.16.4] — 2026-06-10 · 统一隔离所有唤起的浮层 UI（推广 v1.16.3 规则）
+
+> 用户要求：把 v1.16.3 给多选工具条的"脱离可编辑/不可选词"规则，推广到**所有** DocCenter 唤起的浮层工具。逐个改易遗漏，故改为一套**统一机制**，在创建任何 UI 之前启动，自动覆盖已存在 + 后续动态唤起的全部 `__dc_` UI。
+
+### 🔧 需求 / 方案 / 解法
+
+| 维度 | 内容 |
+|---|---|
+| 需求 | 顶部工具栏 / 各浮窗 / 色板 / 菜单 / 形状面板 / 自由移动条 / 批注等所有浮层 UI 都不应被选词、不应继承 body 的可编辑性 |
+| 方案 | 不逐个改（易遗漏、重复代码），改为统一机制 `installUIIsolation()`，在 `boot()` 的 `injectMinimalToolbar()` **之前**最先调用 |
+| 解法 | ① 注入全局样式 `#__dc_ui_isolation`：所有 `[id^="__dc_"]` 容器及子树 `user-select:none`，但 `input/textarea/[contenteditable=true]` 例外（保证输入框可正常输入/选择）；② `MutationObserver` 监听 `document.body` 的 `childList`，对已存在 + 后续添加的 `__dc_` 根元素自动 `setAttribute("contenteditable","false")` |
+
+### ⚠️ 本轮修复记录（重要）
+
+> 上一次提交尝试中，`installUIIsolation` 的**函数定义未真正写入磁盘，但调用 `installUIIsolation()` 已加入 `boot()`**——这会在运行时抛 `ReferenceError: installUIIsolation is not defined`，导致 `boot()` 在该行中断、工具栏与所有交互模块全部初始化失败（编辑器整体失效）。本轮已补回完整函数定义，read_file 读盘 + search_content + lint + curl 四重确认定义与调用均到位、0 错误。
+
+### 🔧 改动文件
+
+- `saver-runtime.js`
+  - 新增 `installUIIsolation()`（全局样式 + MutationObserver）。
+  - `boot()` html 模式分支：在 `injectMinimalToolbar()` 前调用 `installUIIsolation()`。
+
+### 🤔 设计决策
+
+- **为什么用全局机制而非逐个 UI 改？** 各 UI 在不同模块的 `init()` 里动态创建，逐个加 `contenteditable="false"` 易遗漏、且未来新增 UI 还得记得加；统一机制以 `[id^="__dc_"]` 前缀一次性覆盖现有与未来全部浮层，零维护成本。
+- **为什么 input/textarea/可编辑子元素要例外？** 色板的数值输入、批注输入框等需要正常输入与选择文本；只对"非输入"的 UI 文字禁选，输入区照常。
+- **为什么 MutationObserver + 一次性 querySelectorAll 双管？** 一次性处理 `installUIIsolation` 调用时**已存在**的 UI；MutationObserver 处理**之后**才唤起的（绝大多数浮窗是点击时才创建）。两者结合无遗漏。
+- **与 v1.16.3 是否重复？** v1.16.3 对 `#__dc_ms_bar` 的显式设置保留为局部双保险；本机制是全局兜底，二者叠加无副作用。
+- **保存污染？** 所有 `__dc_` UI 在 `serializeContent` 已按 id 剔除（含 v1.16.3 补的多选 UI），本机制只加运行时属性/样式，不影响保存输出。
+
+### ✅ 验证
+
+机器可验证（已通过）：
+- [x] IDE LSP 语法检查 0 错误
+- [x] read_file 读盘确认 `function installUIIsolation`（第 5397 行）真正落盘；search_content 命中定义
+- [x] 运行中服务 serve 含 `function installUIIsolation` 定义 + `installUIIsolation();` 调用 + `__dc_ui_isolation` + `UI isolation ready`
+
+待浏览器实测（硬刷新后 Console 应显示 `UI isolation ready`）：
+- [ ] 顶部工具栏 / 色板 / 各浮窗 / 形状面板 / 批注等文字均无法被鼠标选中；按钮一点即生效
+- [ ] 色板/批注等输入框仍可正常输入与选择文本
+- [ ] 编辑器整体正常启动（验证 ReferenceError 已消除）；保存后源文件不含任何 `__dc_` UI 残留
+
+---
+
 ## [v1.16.3] — 2026-06-10 · 多选工具条脱离可编辑 + 保存防污染
 
 > 用户精准判断：多选工具条能被选词、清空点不动，根因是"它和页面元素同级、在可编辑根内"。核实属实，并连带发现保存时未剔除工具条的污染隐患。

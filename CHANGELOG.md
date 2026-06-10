@@ -8,6 +8,19 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.16.4 — Universal UI Isolation · 所有浮层工具统一隔离
+*2026-06-10 · v1.16.4*
+
+**EN**
+- 🧰 **Every popped-up DocCenter UI is now isolated**: extending v1.16.3's fix to all floating UI (top toolbar / popovers / color palette / menus / shape panel / free-move bar / annotation…) via one mechanism — a global stylesheet makes any `[id^="__dc_"]` non-selectable (inputs excepted), and a `MutationObserver` auto-sets `contenteditable="false"` on existing + future `__dc_` UI roots
+- 🛡️ Prevents text-selection / accidental editing on toolbars so their buttons always click; doesn't pollute the saved file (UIs stripped by id at save time)
+
+**中文**
+- 🧰 **所有唤起的 DocCenter 浮层工具统一隔离**：把 v1.16.3 给多选工具条的隔离规则推广到全部浮层 UI（顶部工具栏 / 各浮窗 / 色板 / 菜单 / 形状面板 / 自由移动条 / 批注…），用一套机制完成——全局样式让任意 `[id^="__dc_"]` 不可选词（输入框除外），`MutationObserver` 给已存在 + 后续动态唤起的 `__dc_` UI 根自动设 `contenteditable="false"`
+- 🛡️ 杜绝在工具栏上选词 / 误入编辑，按钮稳定可点；不污染保存的源文件（保存时按 id 剔除）
+
+---
+
 ## v1.16.3 — Toolbar Isolated from Editing · 工具条脱离可编辑
 *2026-06-10 · v1.16.3*
 
