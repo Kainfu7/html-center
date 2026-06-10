@@ -8,6 +8,21 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.14.3 — Font-size Actually Applies · 字号"调了就生效"
+*2026-06-10 · v1.14.3*
+
+**EN**
+- 🎯 **Font-size / color now win over page CSS**: inline styles are written with `important` priority, so selecting text and changing its size/color reliably applies even on pages whose stylesheet uses `!important` or high-specificity / `@media` rules (common in AI-generated reports)
+- 🐞 Fixes the lingering "changing font-size does nothing" — root cause was plain inline styles being overridden by the page's `!important` rules (v1.14.1 only handled nested-span override & cross-element selections)
+- ♻️ Reversible as before: `✕ clear` and re-adjusting still work (`removeProperty` clears important too); position/draft-snapshot saving unaffected
+
+**中文**
+- 🎯 **字号/字色现在能压过页面 CSS**：inline 样式以 `important` 优先级写入，因此在样式表用了 `!important` / 高优先级选择器 / `@media`（AI 生成的报告 HTML 很常见）的页面上，划词调字号/字色也能稳定生效
+- 🐞 修复残留的"调字号没反应"——根因是普通 inline 样式被页面 `!important` 规则覆盖（v1.14.1 只处理了内层 span 嵌套覆盖与跨元素选区两类）
+- ♻️ 仍可逆：`✕ 清除`、反复调整均正常（`removeProperty` 同样能移除 important）；位置/草稿快照保存不受影响
+
+---
+
 ## v1.14.2 — Drag Image to Move · 图片直接拖动定位
 *2026-06-10 · v1.14.2*
 

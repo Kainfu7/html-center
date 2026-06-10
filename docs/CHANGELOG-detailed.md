@@ -7,6 +7,59 @@
 
 ---
 
+## [v1.14.3] — 2026-06-10 · 字号/字色 inline 样式以 important 优先级写入（修「调字号没响应」残留）
+
+> 接续 v1.14.1 的字号可靠性修复。v1.14.1 处理了「内层 span 嵌套覆盖外层」与「跨元素选区」，但用户反馈换个报告文件后**调字号仍偶发没反应**。本版定位到剩下的根因——**页面样式表的 `!important` / 高优先级规则压过了普通 inline 样式**——并以「inline + important」一招收口。前端 `saver-runtime.js` 两处定点改动，零依赖、向后兼容，不改保存协议、不动后端。
+>
+> ⚠️ **验证说明**：机器可验证项（IDE LSP 语法检查、运行中服务 serve 内容含 important 写入）已通过；划词调字号/字色等交互受限于本环境无 node、无法操控浏览器，如实标注"待浏览器实测"。
+
+### 👤 用户故事
+
+**场景**：用户在 DocCenter 里改一份 AI 生成的精美报告 onepager——想把某行标题文字调大、把一句话标红。
+
+**之前**：
+- v1.14.1 之后，普通段落调字号已能生效；但在**报告页**上选中标题/强调文字调字号、调色，**经常没反应**；
+- 用户不知道为什么——同样的操作有的文件行、有的文件不行，像"偶发失灵"。
+
+**现在**：
+- 不管页面 CSS 怎么写（哪怕用了 `!important`、复杂选择器、响应式 `@media`），划词调字号/字色都**稳定生效**；
+- `✕ 清除`、反复调整照常可逆，位置/草稿快照保存不受影响。
+
+**一句话**：字号/字色从"有的页面调不动"变成"哪都调得动"。
+
+### 🔧 问题 / 根因 / 解法（三段式）
+
+| 维度 | 内容 |
+|---|---|
+| 问题 | v1.14.1 后，划词调字号/字色在**部分页面（尤其 AI 生成的报告 HTML）仍不生效**，表现为"偶发失灵" |
+| 根因 | `applyInlineStyleToSelection` 给选区套 `<span>` 时用 `style.setProperty(k, v)` 写的是**普通优先级** inline 样式。CSS 优先级中，样式表的 `!important`（及高优先级选择器 / `@media`）> 普通 inline 样式。经核查，用户扫描根的报告 HTML **大量使用 `!important`**（含 `color/border/background: ... !important`），命中这些规则的文字其新建 span 的 `font-size`/`color` 被压住 → 视觉无变化。v1.14.1 只修了「内层 span 嵌套覆盖」与「跨元素选区」，**未覆盖此条** |
+| 解法 | 把 inline 文字样式以 **important 优先级**写入（`setProperty(k, v, "important")`）——富文本编辑器对抗页面 CSS 的标准做法。改动两处覆盖全部成功路径：① `mkSpan`（`surroundContents` 快路径 + `extractContents` 兜底共用）新增 `setImp`；② `wrapSelectedTextNodes`（跨元素逐节点包裹）直接以 important 写入。`stripInner`/`clearInlineStyleOnSelection` 的 `removeProperty` 同样能移除带 important 的属性 → 反复调整 / 清除均不受影响；`serializeContent` 克隆 DOM 时 `..!important` 原样保留 → 保存正常 |
+
+### 🔧 改动文件
+
+- `saver-runtime.js`
+  - `applyInlineStyleToSelection`：新增 `setImp` helper，`mkSpan` 改为以 important 写入每个属性。
+  - `wrapSelectedTextNodes`：逐节点包裹的 `setProperty` 改为 important 优先级。
+
+### 🤔 设计决策
+
+- **为什么直接上 important，而不是逐一清除页面里的 `!important` 规则？** 页面 `!important` 写在 `<style>`/外链样式表里，编辑器只应改用户选中的文字、不应改全局样式（会牵连选区外内容、且无法覆盖外链 CSS）。给用户主动设置的 inline 样式加 important 是作用域最小、最稳的解法。
+- **important 会不会让后续调整失灵？** 不会。更内层的 span（后一次调整）作用于该文字、且 `stripInner` 清掉内部旧同名样式，内层 important 自然胜出；`✕ 清除`/`clearInlineStyleOnSelection` 的 `removeProperty` 可移除带 important 的属性，可逆性完整。
+- **为什么对 color/line-height/letter-spacing 也一并加 important？** 它们与 font-size 同走 `applyInlineStyleToSelection`，面对同样的页面 CSS 压制（已核查报告含 `color !important`）；统一加 important 行为一致、无副作用。
+
+### ✅ 验证
+
+机器可验证（已通过）：
+- [x] IDE LSP 语法检查（read_lints）→ 0 错误
+- [x] 运行中服务 serve 的 `saver-runtime.js` 含 `setProperty(k, v, "important")` 2 处（mkSpan/setImp + wrapSelectedTextNodes）+ 对应注释
+
+待浏览器实测（如实标注，本环境无 node / 无法操控浏览器）：
+- [ ] 在含 `font-size/color !important` 的报告 HTML 上选词调字号/字色，确认生效
+- [ ] 反复调整、跨元素选区、`✕ 清除` 均正常，无残留覆盖
+- [ ] 刷新 / 重开后字号保持（随草稿快照保存）
+
+---
+
 ## [v1.14.2] — 2026-06-10 · 图片直接拖动自由定位 + 位置保存反馈
 
 > 把「图片自由定位」从隐蔽的 Cmd+长按入口，下放为「选中图片后直接拖动主体即可移动」，与已有的「四角缩放」并列成图片的两个直接操作。前端 `saver-runtime.js` 内定点改动，零依赖、向后兼容，不改保存协议、不动后端。

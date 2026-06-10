@@ -500,9 +500,17 @@
     }
     const range = sel.getRangeAt(0);
     const props = Object.keys(styleDict);
+    // v1.14.x: 以 important 优先级写入 inline 样式。
+    //   根因——很多页面（尤其 AI 生成的报告 HTML）样式表里对 font-size/color 用了
+    //   `!important` 或高优先级选择器/@media 规则，普通 inline 样式会被它们压住，
+    //   表现为"调了字号/字色没反应"。inline + important 是富文本编辑器对抗页面 CSS
+    //   的标准做法：用户手动设置的字号/字色应当稳定生效。stripInner 仍会清掉新 wrapper
+    //   内部的同名样式（含 important），clearInlineStyleOnSelection 的 removeProperty
+    //   也能正常移除带 important 的属性，反复调整 / 清除均不受影响。
+    const setImp = (st, k, v) => st.setProperty(k, v, "important");
     const mkSpan = () => {
       const s = document.createElement("span");
-      for (const [k, v] of Object.entries(styleDict)) s.style.setProperty(k, v);
+      for (const [k, v] of Object.entries(styleDict)) setImp(s.style, k, v);
       return s;
     };
     // v1.14.x: 清掉新包裹层「内部」已有的同名 inline 样式，避免内层覆盖外层（"调了没反应"主因）。
@@ -644,7 +652,8 @@
     nodes.forEach(tn => {
       if (!tn.parentNode) return;
       const sp = document.createElement("span");
-      for (const [k, v] of entries) sp.style.setProperty(k, v);
+      // v1.14.x: 同 mkSpan，以 important 优先级写入，压过页面样式表的 !important / 高优先级规则
+      for (const [k, v] of entries) sp.style.setProperty(k, v, "important");
       tn.parentNode.insertBefore(sp, tn);
       sp.appendChild(tn);
       spans.push(sp);
