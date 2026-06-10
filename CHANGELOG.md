@@ -8,6 +8,21 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.17.1 — Multi-Select Toolbar Selection Isolation Fix · 多选工具栏选词隔离修复
+*2026-06-10 · v1.17.1*
+
+**EN**
+- 🐞 **Fix**: multi-select toolbar (`#__dc_ms_bar`) text could still be highlighted by dragging a text selection from the editable content area into it — the `contenteditable="false"` block was swallowed *atomically* into the parent selection (neither `user-select:none` nor `contenteditable="false"` blocks cross-node selection extension), which then broke clicks like "Clear".
+- 🧱 **Root fix**: mount the toolbar (and marquee box) on `<html>` (`documentElement`) instead of the editable `body`, making it an *outside sibling* — selections inside the editable region now stop at the `body` boundary and can never reach the toolbar.
+- 🛡️ Hardened toolbar `user-select:none` to `!important`; `clearSelection` now also clears any leftover text selection.
+
+**中文**
+- 🐞 **修复**：多选工具栏（`#__dc_ms_bar`）的文字仍能被「从可编辑内容区向外拖拽划词」选中高亮——它作为 `contenteditable="false"` 不可编辑块被**整体吞进**父级选区（`user-select:none` 与 `contenteditable="false"` 都挡不住跨节点的选区延伸），进而导致「清空」等点击失效。
+- 🧱 **根治**：将工具栏（及框选框）挂到 `<html>`（`documentElement`）而非可编辑 `body`，使其成为 body 的「外部兄弟」——可编辑区选区到 body 边界即止，再也吞不到工具栏。
+- 🛡️ 工具栏 `user-select:none` 升级为 `!important`；`clearSelection` 同时清掉残留文字选区。
+
+---
+
 ## v1.17.0 — Multi-Select Align · Distribute · Batch Style · 多选对齐/分布/批量样式
 *2026-06-10 · v1.17.0*
 

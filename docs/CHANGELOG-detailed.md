@@ -7,6 +7,51 @@
 
 ---
 
+## [v1.17.1] — 2026-06-10 · 修复：多选工具栏可被划词选中（根治——移出可编辑流）
+
+> 用户反馈（附截图）：选取对象后唤起的多选工具栏「能被选中」，犯了此前提过的同类问题。用户精准诊断根因：「它和上面的元素是同级的，所以能被鼠标选词，导致没办法触发清空功能」。
+
+### 🔧 需求 / 方案 / 解法
+
+| 维度 | 内容 |
+|---|---|
+| 需求 | 多选工具栏不应被鼠标划词选中，避免高亮残留干扰按钮点击 / 清空 |
+| 方案 | 从 DOM 结构上把工具栏移出可编辑 `body`（成为其外部兄弟），而非仅靠 `user-select` / `contenteditable` 属性兜底 |
+| 解法 | bar 与 marquee 挂载点改为 `documentElement`；`user-select` 升 `!important`；`clearSelection` 补 `clearTextSelection` |
+
+### ⚠️ 本轮修复记录（重要）
+
+> v1.16.4 已用「全局 `[id^=__dc_]` `user-select:none !important` + `contenteditable=false`」隔离所有浮层 UI，但**对多选工具栏不彻底**：当用户从可编辑内容区**向外拖拽划词**时，起点不在 bar 上（bar 自身的 `mousedown preventDefault` 不触发），浏览器会把这个 `contenteditable="false"` 的不可编辑块当作「原子岛」整体纳入父级选区并高亮——`user-select:none` 阻止的是「在元素内部发起 / 延伸选区」，挡不住「跨节点把整个不可编辑块吞进父选区」。只要 bar 还是可编辑 `body` 的子节点（与内容同级），该现象就无法靠属性消除。根治唯有让 bar 脱离可编辑流。
+
+### 🔧 改动文件
+
+- `saver-runtime.js`
+  - `buildBar`：`document.body.appendChild(bar)` → `(document.documentElement || document.body).appendChild(bar)`（挂到 `<html>`，脱离可编辑 `body`）。
+  - `startMarquee`：marquee 挂载点同样改为 `documentElement`，消除同类隐患、保持结构一致。
+  - `#__dc_ms_bar` 样式：`user-select:none` → `!important`（双保险）。
+  - `clearSelection` 末尾追加 `clearTextSelection()`：清对象选择时一并清掉可能残留的文字选区，确保「清空」彻底无高亮残留。
+
+### 🤔 设计决策
+
+- **为什么挂 `documentElement` 而非继续加属性？** 选区吞并是浏览器对「可编辑根内不可编辑岛」的原生行为，属性层（`user-select`/`contenteditable`）治标不治本。把节点移到 `body` 外，可编辑区选区在物理上到 `body` 边界即止，从结构上根治。
+- **`fixed` 定位不受影响**：bar 是 `position:fixed`，相对视口定位，挂 `<html>` 或 `body` 视觉位置一致。
+- **序列化安全**：`serializeContent` 克隆 `documentElement` 后按 id `#__dc_ms_bar/#__dc_ms_marquee` 剔除，挂到 `<html>` 下仍被正常剔除，不污染源文件。
+- **隔离逻辑兼容**：`installUIIsolation` 的全局 CSS `[id^=__dc_]` 为文档级选择器仍覆盖；其 `MutationObserver` 仅 `observe(body)` 不再捕获 bar，但 `buildBar` 已显式 `contenteditable="false"`，无影响。
+- **marquee 一并迁移**：虽 `pointer-events:none` 不会被选词，但与 bar 保持一致、避免遗留同类结构隐患。
+
+### ✅ 验证
+
+机器可验证（已通过）：
+- [x] IDE LSP 语法检查 0 错误
+- [x] 运行中服务 serve：bar/marquee 挂载点已为 `documentElement`、无 `body.appendChild(bar|marquee)` 残留、`user-select:none !important`、`clearSelection` 含 `clearTextSelection()`
+
+待浏览器实测（硬刷新后）：
+- [ ] 多选若干对象，从内容区向工具栏方向拖拽划词，工具栏文字**不再被选中高亮**
+- [ ] 「清空」按钮可正常触发，选择被清空且无文字高亮残留
+- [ ] 对齐 / 分布 / 字号 / 取色器功能不受影响；保存后源文件无 `__dc_` 残留
+
+---
+
 ## [v1.17.0] — 2026-06-10 · 多选第二期：对齐 / 等距分布 / 批量样式
 
 > 用户需求：在多选工具条 `#__dc_ms_bar` 上扩展「对齐 + 等距分布 + 批量改样式」三组能力。上一批已完成工具条样式扩展（p2-style）与 UI/事件分发（p2-ui），本批补齐被调用却尚未定义的 4 个核心函数并收尾。

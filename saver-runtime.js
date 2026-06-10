@@ -4731,7 +4731,7 @@
           position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
           z-index: 2147483643; display: none; align-items: center; gap: 8px;
           flex-wrap: wrap; max-width: calc(100vw - 32px); justify-content: center;
-          user-select: none; -webkit-user-select: none;
+          user-select: none !important; -webkit-user-select: none !important;
           padding: 8px 12px; border-radius: 12px;
           background: linear-gradient(135deg,#4C1D95,#5B21B6); color: #fff;
           border: 1px solid rgba(167,139,250,0.5); box-shadow: 0 12px 32px rgba(0,0,0,0.45);
@@ -4873,7 +4873,7 @@
     function add(el) { if (el && !isSelected(el)) { selected.push(el); el.classList.add("__dc_ms_on"); renderBar(); } }
     function rm(el) { const i = selected.indexOf(el); if (i !== -1) { selected.splice(i, 1); el.classList.remove("__dc_ms_on"); renderBar(); } }
     function toggle(el) { isSelected(el) ? rm(el) : add(el); }
-    function clearSelection() { selected.forEach(el => el.classList.remove("__dc_ms_on")); selected = []; renderBar(); }
+    function clearSelection() { selected.forEach(el => el.classList.remove("__dc_ms_on")); selected = []; renderBar(); clearTextSelection(); }
     function clearTextSelection() { try { const s = window.getSelection(); if (s) s.removeAllRanges(); } catch (_) {} }
     // v1.15.3: 选中对象概要（标签.首个类名），用于诊断 toast，便于用户回报"实际选中的是哪一层"
     function descObj(el) {
@@ -4957,7 +4957,11 @@
         if (act === "color") applyElStyle("color", inp.value, "文字颜色");
         else if (act === "bg") applyElStyle("background-color", inp.value, "背景色");
       });
-      document.body.appendChild(bar);
+      // v1.17.1: 挂到 <html>(documentElement) 而非可编辑 body —— 让工具栏成为 body 的「外部兄弟」。
+      //   根因：bar 作为可编辑 body 的子节点时，用户从内容区向外拖拽划词会把这个 contenteditable="false"
+      //   的不可编辑块当作「原子岛」整体吞进父级选区并高亮（user-select:none 也挡不住跨节点的选区延伸），
+      //   进而干扰点击/清空。移出 body 后，可编辑区选区到 body 边界即止，再也吞不到工具栏。
+      (document.documentElement || document.body).appendChild(bar);
     }
 
     function deleteSelected() {
@@ -5114,7 +5118,7 @@
           cands = list.map(el => ({ el, r: el.getBoundingClientRect() }));
           marquee = document.createElement("div");
           marquee.id = "__dc_ms_marquee";
-          document.body.appendChild(marquee);
+          (document.documentElement || document.body).appendChild(marquee); // v1.17.1: 同 bar，脱离可编辑 body
         }
         ev.preventDefault();
         const x = Math.min(ox, ev.clientX), y = Math.min(oy, ev.clientY);
