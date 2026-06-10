@@ -7,6 +7,39 @@
 
 ---
 
+## [v1.15.1] — 2026-06-10 · 多选 MVP 两处跟进修复（框选选中整页 / 关闭按钮失灵）
+
+> 用户实测 v1.15.0 反馈两个问题，本补丁修复。仅 `saver-runtime.js` 内 `MultiSelect` 模块定点改动，零依赖、向后兼容。
+
+### 🔧 问题 / 根因 / 解法
+
+| # | 问题 | 根因 | 解法 |
+|---|---|---|---|
+| 1 | 框选时直接选中整个页面 | `candidateBlocks`/`blockOf` 只取编辑根直接子（至多下钻一层），**未排除"铺满整页的页级容器"**（背景层 / page 包裹层）。这类容器与任意选框都相交、点哪都命中 → 视觉上"选中整页" | 新增 `tooBig(el)`（宽高都 ≥ 编辑根 92% 即判为页级容器）；`candidateBlocks` 改为**递归下钻穿过单一大包裹层**并最终排除整页容器；`blockOf` 改为返回 root→target 路径上**第一个不铺满整页**的元素，点页面背景返回 `null`（不可选） |
+| 2 | 功能调用后关闭按钮触发失败 | `click(capture)` 在框选/拖动后 350ms 的 `suppressClickUntil` 窗口内 **`stopPropagation` 吞掉所有 click**，连工具条自身的 ✕清空/🗑 与其它浮窗的关闭按钮一起被吞 | suppress 吞 click 时**排除 UI 元素**（`closest(UI_SEL)`）：只挡编辑区误触 click，UI 上的按钮一律放行；并补全 `UI_SEL`（`#__dc_shape_popover`/`#__dc_fm_toolbar`/`#__dc_anno_popover`/`#__dc_anno_trigger`），确保形状面板/自由移动条/批注的按钮也不被拦截 |
+
+### 🔧 改动文件
+
+- `saver-runtime.js` · `MultiSelect`：新增 `tooBig`/`objLike`，重写 `blockOf`/`candidateBlocks`；`click` 监听 suppress 分支排除 UI；补全 `UI_SEL`。
+
+### 🤔 设计决策
+
+- **tooBig 阈值为何用「宽高都 ≥ 92%」而非面积？** 用面积比会误杀"满宽但矮"的标题条/banner（它们是合法对象）；要求宽高**同时**接近根，才精准锁定真正铺满整页的背景/包裹容器。
+- **blockOf 为何返回「第一个不铺满整页」而非固定下钻层数？** 报告结构深浅不一（`body>cards` / `body>page>cards` / `body>page>inner>cards`），按"从外到内第一个非整页元素"自适应各种嵌套，比写死层数稳。
+
+### ✅ 验证
+
+机器可验证（已通过）：
+- [x] IDE LSP 语法检查 0 错误
+- [x] 运行中服务 serve 含 `function tooBig` / `function objLike` / `const onUI` / `__dc_shape_popover` / 递归下钻 `guard++ < 8`
+
+待浏览器实测：
+- [ ] 框选不再整页选中、只命中卡片级对象；点页面背景不入选
+- [ ] 框选/拖动后立刻点 ✕清空 / 各浮窗关闭按钮均生效
+- [ ] 深层嵌套报告的对象粒度是否符合预期（据实反馈再调阈值）
+
+---
+
 ## [v1.15.0] — 2026-06-10 · 多选系统 MVP（框选 + Shift 点选 · 群组移动 · 批量删除）
 
 > 把编辑器从"一次只能操作一个对象"升级到"像 PPT 一样圈一片一起改"。第一期 MVP 落地**框选 + Shift 点选 + 群组移动 + 批量删除 + 浮动工具条**；对齐/分布/批量样式按计划留第二期。新增独立 `MultiSelect` IIFE，复用既有 transform helper 与 UndoManager 自动快照，前端零依赖、向后兼容，不改后端与保存协议。

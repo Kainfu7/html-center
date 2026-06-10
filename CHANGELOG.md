@@ -8,6 +8,21 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.15.1 — Multi-select Fixes · 多选两处修复
+*2026-06-10 · v1.15.1*
+
+**EN**
+- 🐞 **Marquee no longer grabs the whole page**: full-page wrapper/background containers are excluded; selection now lands on real cards / images / headings only
+- 🐞 **Close buttons work right after using multi-select**: the post-drag click-suppression no longer swallows clicks on the toolbar / popovers (✕ clear, panel close, etc.)
+- 🔒 Widened the UI allowlist (shape panel / free-move bar / annotation) so their buttons are never intercepted
+
+**中文**
+- 🐞 **框选不再选中整页**：排除铺满整页的页级容器（背景/page 包裹层），框选/点选只命中真正的卡片/图片/标题
+- 🐞 **用完多选后关闭按钮可正常点**：框选/拖动后的 click 抑制窗口不再吞掉工具条/浮窗上的按钮（✕清空、面板关闭等）
+- 🔒 补全 UI 白名单（形状面板/自由移动条/批注），其按钮一律放行不拦截
+
+---
+
 ## v1.15.0 — Multi-select (MVP) · 多选：框选 + Shift 点选
 *2026-06-10 · v1.15.0*
 

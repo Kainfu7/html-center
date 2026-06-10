@@ -4709,7 +4709,7 @@
   //   第二期再加：对齐(左/中/右/上/中/下) + 等距分布 + 批量改样式。
   // ═══════════════════════════════════════════════════════════════════════════
   const MultiSelect = (function () {
-    const UI_SEL = "#__dc_toolbar, #__dc_ms_bar, #__dc_pos_popover, #__dc_img_popover, #__dc_block_popover, #__dc_color_palette, #__dc_more_menu, #__dc_rhythm_modal, .__dc_anno_pop, .__dc_spacing_indicator";
+    const UI_SEL = "#__dc_toolbar, #__dc_ms_bar, #__dc_pos_popover, #__dc_img_popover, #__dc_block_popover, #__dc_color_palette, #__dc_more_menu, #__dc_rhythm_modal, #__dc_shape_popover, #__dc_fm_toolbar, #__dc_anno_popover, #__dc_anno_trigger, .__dc_anno_pop, .__dc_spacing_indicator";
     const MOVED = 4; // 区分点击 / 拖动的像素阈值
     let selected = [];
     let bar = null;
@@ -4767,46 +4767,55 @@
       return false;
     }
 
-    // 智能顶层块：编辑根的直接子；若该直接子是大包裹层(page)，则下钻一层到真正的卡片
+    // v1.15.1: 判定「铺满整页的页级容器」（背景层 / page 包裹层等）——宽高都接近编辑根。
+    //   这类容器不是可操作对象，必须从框选/点选中排除，否则框任意位置都与它相交 = "选中整页"。
+    function tooBig(el) {
+      const root = editableRoot();
+      if (!root || !el || el.nodeType !== 1) return false;
+      try {
+        const rb = root.getBoundingClientRect();
+        const r = el.getBoundingClientRect();
+        return r.width >= rb.width * 0.92 && r.height >= rb.height * 0.92;
+      } catch (_) { return false; }
+    }
+
+    function objLike(el) {
+      if (!el || el.nodeType !== 1) return false;
+      if (el.closest && el.closest(UI_SEL)) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 4 && r.height > 4;
+    }
+
+    // v1.15.1: 点选粒度——返回 root→target 路径上「第一个不铺满整页」的元素作为对象。
+    //   点真正的卡片/图片/标题 → 命中它；点页面背景(整页容器) → 返回 null（不可选），
+    //   从根上消除"点哪都选中整页"。
     function blockOf(target) {
       let el = (target && target.nodeType === 1) ? target : (target && target.parentElement);
       if (!el) return null;
       if (el.closest && el.closest(UI_SEL)) return null;
       const root = editableRoot();
       if (!root || !root.contains(el) || el === root) return null;
-      let cur = el;
-      while (cur.parentElement && cur.parentElement !== root) cur = cur.parentElement;
-      if (!cur || cur === root) return null;
-      try {
-        const rb = root.getBoundingClientRect();
-        const cb = cur.getBoundingClientRect();
-        if (cb.width * cb.height > rb.width * rb.height * 0.7) { // cur 是大包裹层 → 下钻一层
-          let child = el;
-          while (child.parentElement && child.parentElement !== cur) child = child.parentElement;
-          if (child && child !== cur && child.nodeType === 1) return child;
-        }
-      } catch (_) {}
-      return cur;
+      const chain = [];
+      let n = el;
+      while (n && n !== root) { chain.unshift(n); n = n.parentElement; } // 外→内
+      for (const c of chain) {
+        if (c.nodeType === 1 && !tooBig(c) && objLike(c)) return c;
+      }
+      return null; // 链上全是整页级容器 → 点到的是页面背景，不可选
     }
 
-    // 框选相交检测用的候选对象层
+    // v1.15.1: 框选候选对象层——从 root 递归下钻穿过「单一大包裹层」，并排除整页容器。
     function candidateBlocks() {
       const root = editableRoot();
       if (!root) return [];
-      let layer = Array.from(root.children);
-      if (layer.length === 1) { // 单一大包裹层 → 下钻到它的子级
-        try {
-          const rb = root.getBoundingClientRect();
-          const cb = layer[0].getBoundingClientRect();
-          if (cb.width * cb.height > rb.width * rb.height * 0.7) layer = Array.from(layer[0].children);
-        } catch (_) {}
+      let layer = Array.from(root.children).filter(objLike);
+      // 当这一层有效对象只有 1 个、且它铺满整页（是包裹层）→ 钻进它的子级，继续找真正的对象
+      let guard = 0;
+      while (guard++ < 8 && layer.length === 1 && tooBig(layer[0])) {
+        layer = Array.from(layer[0].children).filter(objLike);
       }
-      return layer.filter(el => {
-        if (el.nodeType !== 1) return false;
-        if (el.closest && el.closest(UI_SEL)) return false;
-        const r = el.getBoundingClientRect();
-        return r.width > 4 && r.height > 4;
-      });
+      // 最终再排除仍铺满整页的容器（如与内容并列的背景层）
+      return layer.filter(el => !tooBig(el));
     }
 
     function isSelected(el) { return selected.indexOf(el) !== -1; }
@@ -4954,9 +4963,15 @@
 
       // click(capture)：吞掉拖动后的误触 click；Shift+点击 加减选
       document.addEventListener("click", (e) => {
-        if (Date.now() < suppressClickUntil) { e.preventDefault(); e.stopPropagation(); return; }
+        const onUI = !!(e.target && e.target.closest && e.target.closest(UI_SEL));
+        // v1.15.1: suppress 窗口内只吞「编辑区」的误触 click；UI（工具条/各浮窗关闭按钮）一律放行，
+        //          修复"框选/拖动后立刻点 ✕清空 或浮窗关闭按钮失灵"。
+        if (Date.now() < suppressClickUntil) {
+          if (!onUI) { e.preventDefault(); e.stopPropagation(); }
+          return;
+        }
         if (!e.shiftKey) return;
-        if (e.target && e.target.closest && e.target.closest(UI_SEL)) return;
+        if (onUI) return;
         const b = blockOf(e.target);
         if (!b) return;
         e.preventDefault(); e.stopPropagation();
