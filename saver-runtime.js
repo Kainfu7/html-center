@@ -4697,6 +4697,292 @@
     return { init, undo, redo, snapshot };
   })();
 
+  // ═══════════════════════════════════════════════════════════════════════════
+  // v1.15.0: 多选系统（MultiSelect）—— 框选(Alt+拖) + Shift 点选，群组移动 / 批量删除
+  //   交互分工（刻意避开「文字编辑」与既有模块）：
+  //     · Alt + 拖动      = 框选 marquee（与 BlockSpacingEditor 的 Alt+「点击」靠"是否拖动"区分）
+  //     · Shift + 点击对象 = 加入 / 移出选区
+  //     · 选中后拖动其中任一对象 = 全体同步移动（transform:translate）；方向键 = 全体微调（Shift=10px）
+  //     · 🗑 / Delete = 批量删除；Esc / ✕ = 清空选择；点空白处 = 取消多选
+  //   「对象」粒度 = 智能顶层块：编辑根的直接子；若直接子是大包裹层(page)则下钻一层到卡片。
+  //   删除 / 移动改 DOM → UndoManager 的 MutationObserver 自动入撤销栈 + markDirty 触发草稿快照。
+  //   第二期再加：对齐(左/中/右/上/中/下) + 等距分布 + 批量改样式。
+  // ═══════════════════════════════════════════════════════════════════════════
+  const MultiSelect = (function () {
+    const UI_SEL = "#__dc_toolbar, #__dc_ms_bar, #__dc_pos_popover, #__dc_img_popover, #__dc_block_popover, #__dc_color_palette, #__dc_more_menu, #__dc_rhythm_modal, .__dc_anno_pop, .__dc_spacing_indicator";
+    const MOVED = 4; // 区分点击 / 拖动的像素阈值
+    let selected = [];
+    let bar = null;
+    let marquee = null;
+    let suppressClickUntil = 0; // 框选 / 群组拖动后短暂吞掉随后的 click，避免误触其它模块
+
+    function ensureStyles() {
+      if (document.getElementById("__dc_ms_styles")) return;
+      const s = document.createElement("style");
+      s.id = "__dc_ms_styles";
+      s.textContent = `
+        .__dc_ms_on { outline: 2px solid #8B5CF6 !important; outline-offset: 2px !important; cursor: move !important; }
+        body.__dc_ms_dragging, body.__dc_ms_dragging * { cursor: grabbing !important; user-select: none !important; }
+        #__dc_ms_marquee {
+          position: fixed; z-index: 2147483640; pointer-events: none;
+          border: 1.5px solid #8B5CF6; background: rgba(139,92,246,0.12); border-radius: 2px;
+        }
+        #__dc_ms_bar {
+          position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+          z-index: 2147483643; display: none; align-items: center; gap: 8px;
+          padding: 8px 12px; border-radius: 12px;
+          background: linear-gradient(135deg,#4C1D95,#5B21B6); color: #fff;
+          border: 1px solid rgba(167,139,250,0.5); box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+          font: 12px -apple-system,"PingFang SC",sans-serif;
+        }
+        #__dc_ms_bar .__dc_ms_count { font-weight: 600; padding-right: 4px; }
+        #__dc_ms_bar .__dc_ms_count b { color: #DDD6FE; font-size: 14px; }
+        #__dc_ms_bar .__dc_ms_sep { width: 1px; height: 18px; background: rgba(255,255,255,0.2); }
+        #__dc_ms_bar button {
+          background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.18);
+          border-radius: 7px; padding: 6px 10px; cursor: pointer; font-size: 12px; transition: all .12s;
+        }
+        #__dc_ms_bar button:hover { background: rgba(255,255,255,0.22); border-color:#C4B5FD; }
+        #__dc_ms_bar button.__dc_ms_danger:hover { background: #DC2626; border-color:#DC2626; }
+        #__dc_ms_bar .__dc_ms_hint { color:#C4B5FD; font-size:10.5px; }
+        #__dc_ms_bar .__dc_ms_hint kbd { background: rgba(255,255,255,0.14); padding:1px 5px; border-radius:3px; font-size:10px; }
+      `;
+      document.head.appendChild(s);
+    }
+
+    function editableRoot() {
+      const list = document.querySelectorAll('[contenteditable="true"]');
+      if (!list.length) return (document.body && document.body.isContentEditable) ? document.body : null;
+      let root = list[0];
+      list.forEach(c => { if (c.contains(root)) root = c; });
+      return root;
+    }
+
+    function isEditableCtx(el) {
+      let cur = (el && el.nodeType === 1) ? el : (el && el.parentElement);
+      while (cur && cur !== document) {
+        if (cur.isContentEditable) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+
+    // 智能顶层块：编辑根的直接子；若该直接子是大包裹层(page)，则下钻一层到真正的卡片
+    function blockOf(target) {
+      let el = (target && target.nodeType === 1) ? target : (target && target.parentElement);
+      if (!el) return null;
+      if (el.closest && el.closest(UI_SEL)) return null;
+      const root = editableRoot();
+      if (!root || !root.contains(el) || el === root) return null;
+      let cur = el;
+      while (cur.parentElement && cur.parentElement !== root) cur = cur.parentElement;
+      if (!cur || cur === root) return null;
+      try {
+        const rb = root.getBoundingClientRect();
+        const cb = cur.getBoundingClientRect();
+        if (cb.width * cb.height > rb.width * rb.height * 0.7) { // cur 是大包裹层 → 下钻一层
+          let child = el;
+          while (child.parentElement && child.parentElement !== cur) child = child.parentElement;
+          if (child && child !== cur && child.nodeType === 1) return child;
+        }
+      } catch (_) {}
+      return cur;
+    }
+
+    // 框选相交检测用的候选对象层
+    function candidateBlocks() {
+      const root = editableRoot();
+      if (!root) return [];
+      let layer = Array.from(root.children);
+      if (layer.length === 1) { // 单一大包裹层 → 下钻到它的子级
+        try {
+          const rb = root.getBoundingClientRect();
+          const cb = layer[0].getBoundingClientRect();
+          if (cb.width * cb.height > rb.width * rb.height * 0.7) layer = Array.from(layer[0].children);
+        } catch (_) {}
+      }
+      return layer.filter(el => {
+        if (el.nodeType !== 1) return false;
+        if (el.closest && el.closest(UI_SEL)) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 4 && r.height > 4;
+      });
+    }
+
+    function isSelected(el) { return selected.indexOf(el) !== -1; }
+    function add(el) { if (el && !isSelected(el)) { selected.push(el); el.classList.add("__dc_ms_on"); renderBar(); } }
+    function rm(el) { const i = selected.indexOf(el); if (i !== -1) { selected.splice(i, 1); el.classList.remove("__dc_ms_on"); renderBar(); } }
+    function toggle(el) { isSelected(el) ? rm(el) : add(el); }
+    function clearSelection() { selected.forEach(el => el.classList.remove("__dc_ms_on")); selected = []; renderBar(); }
+    function clearTextSelection() { try { const s = window.getSelection(); if (s) s.removeAllRanges(); } catch (_) {} }
+
+    function renderBar() {
+      if (!bar) return;
+      if (selected.length === 0) { bar.style.display = "none"; return; }
+      bar.style.display = "flex";
+      const c = bar.querySelector(".__dc_ms_count");
+      if (c) c.innerHTML = `已选 <b>${selected.length}</b> 个对象`;
+    }
+
+    function buildBar() {
+      bar = document.createElement("div");
+      bar.id = "__dc_ms_bar";
+      bar.innerHTML = `
+        <span class="__dc_ms_count">已选 <b>0</b> 个对象</span>
+        <span class="__dc_ms_sep"></span>
+        <button data-ms="delete" class="__dc_ms_danger" title="删除所选（Delete）">🗑 删除</button>
+        <button data-ms="clear" title="清空选择（Esc）">✕ 清空</button>
+        <span class="__dc_ms_sep"></span>
+        <span class="__dc_ms_hint">拖动整体移动 · <kbd>方向键</kbd>微调 · <kbd>Shift</kbd>+点击加减选</span>
+      `;
+      bar.addEventListener("mousedown", e => e.stopPropagation());
+      bar.addEventListener("click", e => {
+        const btn = e.target.closest("button"); if (!btn) return;
+        e.stopPropagation();
+        const act = btn.getAttribute("data-ms");
+        if (act === "delete") deleteSelected();
+        else if (act === "clear") clearSelection();
+      });
+      document.body.appendChild(bar);
+    }
+
+    function deleteSelected() {
+      if (!selected.length) return;
+      const n = selected.length;
+      selected.forEach(el => { try { el.remove(); } catch (_) {} });
+      selected = [];
+      renderBar();
+      try { markDirty && markDirty(); } catch (_) {}
+      try { toast && toast(`🗑 已删除 ${n} 个对象（可 Cmd+Z 撤销）`); } catch (_) {}
+    }
+
+    // ── 群组移动：拖动选区内任一对象 → 全体同步偏移 ──
+    function startGroupDrag(e) {
+      e.preventDefault(); e.stopPropagation();
+      clearTextSelection();
+      const startX = e.clientX, startY = e.clientY;
+      let moved = false;
+      const starts = selected.map(el => { const t = parseTransform(el); return { el, tx: t.tx, ty: t.ty, others: t.others }; });
+      document.body.classList.add("__dc_ms_dragging");
+      function onMove(ev) {
+        const dx = ev.clientX - startX, dy = ev.clientY - startY;
+        if (!moved && (Math.abs(dx) > MOVED || Math.abs(dy) > MOVED)) moved = true;
+        if (!moved) return;
+        starts.forEach(s => applyTransform(s.el, s.tx + dx, s.ty + dy, s.others));
+      }
+      function onUp() {
+        document.removeEventListener("mousemove", onMove, true);
+        document.removeEventListener("mouseup", onUp, true);
+        document.body.classList.remove("__dc_ms_dragging");
+        if (moved) {
+          suppressClickUntil = Date.now() + 350;
+          try { markDirty && markDirty(); } catch (_) {}
+          try { toast && toast(`↔ 已移动 ${selected.length} 个对象`); } catch (_) {}
+        }
+      }
+      document.addEventListener("mousemove", onMove, true);
+      document.addEventListener("mouseup", onUp, true);
+    }
+
+    function nudgeGroup(dx, dy) {
+      selected.forEach(el => { const t = parseTransform(el); applyTransform(el, t.tx + dx, t.ty + dy, t.others); });
+      try { markDirty && markDirty(); } catch (_) {}
+    }
+
+    // ── 框选 marquee（Alt+拖触发） ──
+    function startMarquee(e) {
+      const ox = e.clientX, oy = e.clientY;
+      let activated = false, cands = null;
+      function onMove(ev) {
+        const dx = ev.clientX - ox, dy = ev.clientY - oy;
+        if (!activated) {
+          if (Math.abs(dx) < MOVED && Math.abs(dy) < MOVED) return;
+          activated = true;
+          clearSelection();
+          clearTextSelection();
+          cands = candidateBlocks().map(el => ({ el, r: el.getBoundingClientRect() }));
+          marquee = document.createElement("div");
+          marquee.id = "__dc_ms_marquee";
+          document.body.appendChild(marquee);
+        }
+        ev.preventDefault();
+        const x = Math.min(ox, ev.clientX), y = Math.min(oy, ev.clientY);
+        const w = Math.abs(dx), h = Math.abs(dy);
+        marquee.style.left = x + "px"; marquee.style.top = y + "px";
+        marquee.style.width = w + "px"; marquee.style.height = h + "px";
+        const box = { left: x, top: y, right: x + w, bottom: y + h };
+        cands.forEach(c => {
+          const r = c.r;
+          const hit = !(r.right < box.left || r.left > box.right || r.bottom < box.top || r.top > box.bottom);
+          c.el.classList.toggle("__dc_ms_on", hit);
+        });
+      }
+      function onUp(ev) {
+        document.removeEventListener("mousemove", onMove, true);
+        document.removeEventListener("mouseup", onUp, true);
+        if (!activated) return; // 纯 Alt+点击不动 → 让给 BlockSpacingEditor
+        ev.preventDefault(); ev.stopPropagation();
+        suppressClickUntil = Date.now() + 350;
+        if (marquee) { marquee.remove(); marquee = null; }
+        selected = cands.filter(c => c.el.classList.contains("__dc_ms_on")).map(c => c.el);
+        renderBar();
+        if (selected.length) { try { toast && toast(`已框选 ${selected.length} 个对象`); } catch (_) {} }
+      }
+      document.addEventListener("mousemove", onMove, true);
+      document.addEventListener("mouseup", onUp, true);
+    }
+
+    function init() {
+      ensureStyles();
+      buildBar();
+
+      // mousedown(capture)：Alt+拖=框选；无修饰键命中已选对象=群组拖动；点空白=取消多选
+      document.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        if (e.target && e.target.closest && e.target.closest(UI_SEL)) return;
+        if (e.altKey) { // Alt+拖 → 框选（限可编辑区）
+          if (!isEditableCtx(e.target)) return;
+          startMarquee(e);
+          return;
+        }
+        if (selected.length && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+          const b = blockOf(e.target);
+          if (b && isSelected(b)) { startGroupDrag(e); return; }
+          clearSelection(); // 点到选区外 → 取消多选（不阻止后续，让文字编辑正常）
+        }
+      }, true);
+
+      // click(capture)：吞掉拖动后的误触 click；Shift+点击 加减选
+      document.addEventListener("click", (e) => {
+        if (Date.now() < suppressClickUntil) { e.preventDefault(); e.stopPropagation(); return; }
+        if (!e.shiftKey) return;
+        if (e.target && e.target.closest && e.target.closest(UI_SEL)) return;
+        const b = blockOf(e.target);
+        if (!b) return;
+        e.preventDefault(); e.stopPropagation();
+        clearTextSelection();
+        toggle(b);
+      }, true);
+
+      // keydown(capture)：方向键群组微调 / Delete 删除 / Esc 清空
+      document.addEventListener("keydown", (e) => {
+        if (!selected.length) return;
+        if (e.target && e.target.matches && e.target.matches("input,textarea,select")) return;
+        const step = e.shiftKey ? 10 : 1;
+        if (e.key === "ArrowUp")    { e.preventDefault(); e.stopPropagation(); nudgeGroup(0, -step); }
+        else if (e.key === "ArrowDown")  { e.preventDefault(); e.stopPropagation(); nudgeGroup(0, step); }
+        else if (e.key === "ArrowLeft")  { e.preventDefault(); e.stopPropagation(); nudgeGroup(-step, 0); }
+        else if (e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); nudgeGroup(step, 0); }
+        else if (e.key === "Delete")     { e.preventDefault(); e.stopPropagation(); deleteSelected(); }
+        else if (e.key === "Escape")     { clearSelection(); }
+      }, true);
+
+      console.log("[saver] MultiSelect v1.15.0 ready (Alt+拖框选 · Shift+点选 · 拖动/方向键群组移动 · Delete 删除)");
+    }
+
+    return { init, clear: clearSelection };
+  })();
+
   // 简化 toast（只用于 ImageEditor 内部提示）
   function toast(msg) {
     let t = document.getElementById("__dc_toast");
@@ -5016,6 +5302,8 @@
     // v1.8.0: 图片编辑系统（不论是否有原生编辑器都启用，仅和文字工具栏分离）
     //   - 仅当 body 或父容器可编辑时图片操作才有意义
     //   - 但 init 放在这里无副作用：无可编辑 body 时用户点图无效而已
+    // v1.15.0: 多选系统先于其它交互模块 init，使其 capture 监听最先注册（Shift点选/Alt框选优先接管）
+    try { MultiSelect.init(); } catch (e) { console.warn("[saver] MultiSelect init fail", e); }
     try { ImageEditor.init(); } catch (e) { console.warn("[saver] ImageEditor init fail", e); }
     try { BlockSpacingEditor.init(); } catch (e) { console.warn("[saver] BlockSpacingEditor init fail", e); }
     try { ElementPositioner.init(); } catch (e) { console.warn("[saver] ElementPositioner init fail", e); }

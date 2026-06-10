@@ -7,6 +7,69 @@
 
 ---
 
+## [v1.15.0] — 2026-06-10 · 多选系统 MVP（框选 + Shift 点选 · 群组移动 · 批量删除）
+
+> 把编辑器从"一次只能操作一个对象"升级到"像 PPT 一样圈一片一起改"。第一期 MVP 落地**框选 + Shift 点选 + 群组移动 + 批量删除 + 浮动工具条**；对齐/分布/批量样式按计划留第二期。新增独立 `MultiSelect` IIFE，复用既有 transform helper 与 UndoManager 自动快照，前端零依赖、向后兼容，不改后端与保存协议。
+>
+> ⚠️ **验证说明**：机器可验证项（IDE LSP 语法检查、运行中服务 serve 含全部新符号）已通过；框选/点选/群组拖动均为强交互，本环境无 node、无法操控浏览器，**盲写风险高**，已如实标注"待浏览器实测"，须用户实测打磨。
+
+### 👤 用户故事
+
+**场景**：用户在 DocCenter 里改一份报告 onepager——想把右侧三张并排的小卡片整体往下挪对齐，再把页脚两个多余的装饰块一起删掉。
+
+**之前**：
+- 只能一个一个点：选中卡片 A 挪一下、再选 B 挪一下、再选 C……位置还容易挪不齐；
+- 删多余块也得逐个选、逐个删，繁琐。
+
+**现在**：
+- **Alt + 拖**框出右侧三张卡片（或 **Shift + 点**逐个加选），它们一起高亮；
+- **拖动**其中任一张 → 三张同步移动；要精细就按**方向键**（Shift 一步 10px）；
+- 页脚两个块框一下，按 **Delete / 点 🗑** 一起删，删错了 **Cmd+Z** 撤销；
+- 全程 `Esc` 或点空白即取消多选，不打扰正常打字。
+
+**一句话**：多对象"圈一片、一起动、一起删"，对齐报告排版从"逐个挪"变"批量改"。
+
+### 🔧 需求 / 现状 / 解法（三段式）
+
+| 维度 | 内容 |
+|---|---|
+| 需求 | 一次选中多个元素（框选 + Shift 点选，参考 PPT），多选后支持移动、删除（对齐/批量样式留第二期） |
+| 现状 | 既有 `ImageEditor`/`ElementPositioner`/`ShapeEditor`/`BlockSpacingEditor` 全是**单选**；但移动用的 `transform:translate` + `parseTransform`/`applyTransform` 已是模块级共享 helper，`UndoManager` 用 MutationObserver 自动捕获 DOM 改动 → 多选的移动/删除可零成本接入撤销与草稿快照 |
+| 解法 | 新增独立 `MultiSelect` IIFE：①`blockOf`/`candidateBlocks` 智能顶层块识别；②Alt+拖 `startMarquee`（矩形相交检测）；③Shift+点击 `toggle` 加减选；④`startGroupDrag`/`nudgeGroup` 群组同步移动（复用 transform helper）；⑤浮动工具条 + `deleteSelected` 批量删除。`init` 置于交互模块最前，capture 监听优先接管并 `stopPropagation`，与既有单选模块、文字编辑隔离 |
+
+### 🔧 改动文件
+
+- `saver-runtime.js`
+  - 新增 `MultiSelect` IIFE（选区集合 / 顶层块识别 / 框选 / 加减选 / 群组移动 / 批量删除 / 浮动工具条 / 高亮与 marquee 样式）。
+  - 主初始化在 `ImageEditor.init()` 之前插入 `MultiSelect.init()`。
+
+### 🤔 设计决策
+
+- **框选为什么用 Alt+拖而非 Shift+拖？** Shift 已分配给"加减选"；且 Shift+拖在 contenteditable 里是"扩展文字选择"，冲突大。Alt 在本项目已是"元素级操作"修饰键（块间距），语义一致，且 Alt+拖与 BlockSpacing 的 Alt+**点击**可靠"是否拖动超阈值"干净区分。
+- **为什么 `MultiSelect.init` 放最前？** 同一元素(document) capture 监听按注册顺序触发；放最前可让多选优先决定是否接管（Shift 点选 / Alt 框选 / 群组拖动），并 `stopPropagation` 阻止 ImageEditor 单选、文字 shift 扩选、BlockSpacing 误触。
+- **对象粒度为何取"编辑根直接子，必要时下钻一层"？** 报告 HTML 常是 `body>page>cards`，直接取根的直接子会选到整页；故当直接子是大包裹层（面积 > 根的 70%）时下钻一层到真正的卡片。兼顾 `body>cards` 与 `body>page>cards` 两种结构。
+- **删除/移动为何不手写 undo？** `UndoManager` 的 MutationObserver 已监听 childList/attributes，DOM 改动自动入栈；只需 `markDirty()` 触发草稿快照，零额外集成。
+- **键盘删除为何只接 Delete 不接 Backspace？** Backspace 在 contenteditable 里是删字符的高频键，接管易误删；Delete 风险低，配合工具条 🗑 已够用。
+
+### ✅ 验证
+
+机器可验证（已通过）：
+- [x] IDE LSP 语法检查（read_lints）→ 0 错误
+- [x] 运行中服务 serve 的 `saver-runtime.js` 含 `const MultiSelect` / `MultiSelect.init` / `startMarquee` / `startGroupDrag` / `nudgeGroup` / `deleteSelected` / `candidateBlocks` / `__dc_ms_bar` / `__dc_ms_on`
+
+待浏览器实测（如实标注，本环境无 node / 无法操控浏览器，强交互须实测打磨）：
+- [ ] Alt+拖出现选框、命中对象入选；纯 Alt+点击仍走块间距、不误触
+- [ ] Shift+点击加减选，不触发图片单选 / 文字扩选
+- [ ] 拖动选区内任一对象 → 全体同步移动；方向键微调；点空白取消多选
+- [ ] 🗑/Delete 批量删除后可 Cmd+Z 撤销；刷新后保持（草稿快照）
+- [ ] 顶层块粒度是否落在"卡片级"，据实反馈调参
+
+### 🔭 第二期预告（不在本次范围）
+
+对齐（左/中/右/上/中/下）+ 等距分布 + 批量改样式（字号/字色/背景，复用 v1.14.3 important 写入），均沿用 transform/inline + MutationObserver 自动撤销。
+
+---
+
 ## [v1.14.3] — 2026-06-10 · 字号/字色 inline 样式以 important 优先级写入（修「调字号没响应」残留）
 
 > 接续 v1.14.1 的字号可靠性修复。v1.14.1 处理了「内层 span 嵌套覆盖外层」与「跨元素选区」，但用户反馈换个报告文件后**调字号仍偶发没反应**。本版定位到剩下的根因——**页面样式表的 `!important` / 高优先级规则压过了普通 inline 样式**——并以「inline + important」一招收口。前端 `saver-runtime.js` 两处定点改动，零依赖、向后兼容，不改保存协议、不动后端。

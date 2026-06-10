@@ -8,6 +8,27 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.15.0 — Multi-select (MVP) · 多选：框选 + Shift 点选
+*2026-06-10 · v1.15.0*
+
+**EN**
+- 🎯 **Select multiple objects at once** (PPT-style): **Alt + drag** to marquee-select, **Shift + click** to add/remove from the selection
+- 🧲 **Smart object granularity**: picks top-level blocks (cards / images / headings), not deep leaf nodes
+- ↔️ **Move as a group**: drag any selected object to move them all (synced `transform`); arrow keys nudge (Shift = 10px)
+- 🗑 **Batch delete**: floating toolbar 🗑 or `Delete`; everything goes through the existing undo (Cmd+Z) & draft-snapshot pipeline
+- ⌨️ `Esc` / ✕ / click empty area to clear selection; doesn't interfere with text editing
+- 🔭 Phase 2 (next): align / distribute / batch-restyle
+
+**中文**
+- 🎯 **一次选中多个对象**（参考 PPT）：**Alt + 拖动**框选，**Shift + 点击**加入/移出选区
+- 🧲 **智能对象粒度**：优先选顶层块（卡片/图片/标题），不下钻到内部碎叶子
+- ↔️ **整体移动**：拖动选区内任一对象即可全体同步移动（`transform`）；方向键微调（Shift=10px）
+- 🗑 **批量删除**：浮动工具条 🗑 或 `Delete` 键；删除/移动自动进撤销栈（Cmd+Z）与草稿快照
+- ⌨️ `Esc` / ✕ / 点空白处取消多选；与正常文字编辑互不干扰
+- 🔭 第二期（下次）：对齐 / 等距分布 / 批量改样式
+
+---
+
 ## v1.14.3 — Font-size Actually Applies · 字号"调了就生效"
 *2026-06-10 · v1.14.3*
 
