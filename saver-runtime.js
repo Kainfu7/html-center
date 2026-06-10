@@ -4920,12 +4920,21 @@
       try { toast && toast(`🗑 已删除 ${n} 个对象（可 Cmd+Z 撤销）`); } catch (_) {}
     }
 
+    // v1.16.1: 让元素可被 transform 移动——inline 元素的 transform 不生效，
+    //   故移动前把 inline 临时改为 inline-block（视觉基本不变，但能响应 translate）。
+    function ensureMovable(el) {
+      try {
+        if (getComputedStyle(el).display === "inline") el.style.display = "inline-block";
+      } catch (_) {}
+    }
+
     // ── 群组移动：拖动选区内任一对象 → 全体同步偏移 ──
     function startGroupDrag(e) {
       e.preventDefault(); e.stopPropagation();
       clearTextSelection();
       const startX = e.clientX, startY = e.clientY;
       let moved = false;
+      selected.forEach(ensureMovable);
       const starts = selected.map(el => { const t = parseTransform(el); return { el, tx: t.tx, ty: t.ty, others: t.others }; });
       document.body.classList.add("__dc_ms_dragging");
       function onMove(ev) {
@@ -4949,7 +4958,7 @@
     }
 
     function nudgeGroup(dx, dy) {
-      selected.forEach(el => { const t = parseTransform(el); applyTransform(el, t.tx + dx, t.ty + dy, t.others); });
+      selected.forEach(el => { ensureMovable(el); const t = parseTransform(el); applyTransform(el, t.tx + dx, t.ty + dy, t.others); });
       try { markDirty && markDirty(); } catch (_) {}
     }
 
@@ -5042,11 +5051,14 @@
         }
         if (!e.shiftKey) return;
         if (onUI) return;
-        const b = blockOf(e.target);
-        if (!b) return;
         e.preventDefault(); e.stopPropagation();
         clearTextSelection();
-        toggle(b);
+        // v1.16.1: 取消选取修复——若 Shift+点击落在某个已选元素(或其内部)，则移除该已选元素；
+        //   否则按"点谁选谁"加选。解决"点谁选谁"时再次点击命中子节点、无法取消父级的问题。
+        const hitSel = selected.find(el => el === e.target || (el.contains && el.contains(e.target)));
+        if (hitSel) { rm(hitSel); return; }
+        const b = blockOf(e.target);
+        if (b) add(b);
       }, true);
 
       // keydown(capture)：方向键群组微调 / Delete 删除 / Esc 清空
@@ -5062,7 +5074,7 @@
         else if (e.key === "Escape")     { clearSelection(); }
       }, true);
 
-      console.log("[saver] MultiSelect v1.16.0 ready (Shift+点击多选[点谁选谁] · 拖动/方向键群组移动 · Delete 删除；框选已移除)");
+      console.log("[saver] MultiSelect v1.16.1 ready (Shift+点击多选/再点取消 · 拖动/方向键群组移动[含文字] · Delete 删除)");
     }
 
     return { init, clear: clearSelection };

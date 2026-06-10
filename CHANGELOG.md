@@ -8,6 +8,19 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.16.1 — Deselect + Movable Text · 取消选取 + 文字可移动
+*2026-06-10 · v1.16.1*
+
+**EN**
+- ↩️ **Deselect fixed**: `Shift+click` on an already-selected element (or anywhere inside it) now removes it from the selection — previously clicking a child node re-added it instead of toggling off
+- ✍️ **Text is movable now**: `inline` elements get a temporary `inline-block` before moving, so `transform` actually applies — text spans can be dragged / nudged like any other object
+
+**中文**
+- ↩️ **修复取消选取**：`Shift+点击` 已选元素（或其内部任意处）即可取消选中——此前点到子节点会变成再加选而非取消
+- ✍️ **文字现在可移动**：移动前把 `inline` 元素临时设为 `inline-block`，让 `transform` 生效——文字片段也能像其它对象一样拖动 / 方向键微调
+
+---
+
 ## v1.16.0 — Click-to-Select (no marquee) · 改纯点选：Shift 多选
 *2026-06-10 · v1.16.0*
 

@@ -7,6 +7,38 @@
 
 ---
 
+## [v1.16.1] — 2026-06-10 · 取消选取修复 + 文字可移动
+
+> 用户反馈：点选可用，但缺"取消选取"，且文字拖不动。本补丁修两点。
+
+### 🔧 问题 / 根因 / 解法
+
+| # | 问题 | 根因 | 解法 |
+|---|---|---|---|
+| 1 | 无法取消已选元素 | "点谁选谁"下，再次 `Shift+点击` 时 `e.target` 常是已选元素的**子节点**，`blockOf` 返回子节点（≠已选父），`toggle` 于是把子节点**加选**而非移除父级 | `Shift+点击` 时**先查命中的已选元素**：`selected.find(el => el===target || el.contains(target))`，命中则 `rm(它)`；否则才按"点谁选谁"`add`。即"点已选(或其内部)=取消，点未选=加选" |
+| 2 | 文字拖不动 | `inline` 元素的 `transform: translate` 不生效（inline 不参与该变换布局） | 新增 `ensureMovable(el)`：移动前若 `display:inline` 则临时置 `inline-block`（视觉基本不变，但能响应 translate）。在 `startGroupDrag` 收集起点前、`nudgeGroup` 每步前对每个选中元素调用 |
+
+### 🔧 改动文件
+
+- `saver-runtime.js` · `MultiSelect`：`click` 监听加"命中已选则移除"分支；新增 `ensureMovable`，接入 `startGroupDrag` / `nudgeGroup`；版本号 v1.16.1。
+
+### 🤔 设计决策
+
+- **取消为何按"落在已选元素内"判定而非 `blockOf` 相等？** "点谁选谁"会因点到子节点导致目标漂移；用 `contains` 判定"点击是否发生在某个已选对象范围内"最稳，符合"点它就取消它"的直觉。
+- **文字移动为何用 inline-block 而非 wrapper？** 直接改 `display` 最小侵入、可逆（清除位置即恢复），`inline-block` 对单段文字的视觉影响极小；避免引入额外包裹元素改变 DOM 结构。
+
+### ✅ 验证
+
+机器可验证（已通过）：
+- [x] IDE LSP 语法检查 0 错误
+- [x] 运行中服务 serve 含 `MultiSelect v1.16.1` / `function ensureMovable` / `const hitSel = selected.find` / `selected.forEach(ensureMovable)`
+
+待浏览器实测（硬刷新后 Console 应显示 v1.16.1）：
+- [ ] `Shift+点击` 已选元素（含点其内部）能取消该元素
+- [ ] 选中文字片段后可拖动 / 方向键移动；其它对象移动不受影响
+
+---
+
 ## [v1.16.0] — 2026-06-10 · 多选方案改版：移除框选，改纯点选（Shift 多选 · 点谁选谁）
 
 > 框选在不同报告 DOM 上"对象粒度"始终难稳定（要么选中整页，要么选不中）。经与用户确认，**放弃框选，改为更可控的纯点选**：`Shift+点击` 加减选，点哪个元素就选哪个（容器/图片/文字均可），唯一排除整页容器与编辑根。
