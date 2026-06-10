@@ -8,6 +8,21 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.16.0 — Click-to-Select (no marquee) · 改纯点选：Shift 多选
+*2026-06-10 · v1.16.0*
+
+**EN**
+- 🖱️ **Marquee removed; click-to-select instead**: `Shift + click` to add/remove from selection
+- 🎯 **Pick exactly what you click**: any element — container / image / text wrapper — is selectable; the only exclusions are the editing root (body) and full-page containers (so you can't select the whole page)
+- ↔️ Group move / arrow-key nudge / `Delete` / `Esc` unchanged; group-drag now triggers when you press on any selected element
+
+**中文**
+- 🖱️ **移除框选，改为点选**：`Shift + 点击` 加入/移出选区
+- 🎯 **点谁选谁**：容器、图片、文字所在元素都能选；唯一排除编辑根(body)与铺满整页的容器（不允许选中整页）
+- ↔️ 群组移动 / 方向键微调 / `Delete` / `Esc` 不变；在任一已选元素上按下即可整体拖动
+
+---
+
 ## v1.15.5 — Intersect-to-Select · 框选相交即选（彻底能选中）
 *2026-06-10 · v1.15.5*
 

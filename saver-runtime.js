@@ -4851,17 +4851,16 @@
       return all.filter(el => !all.some(o => o !== el && el.contains(o)));
     }
 
-    // 点选 / 群组命中粒度——与框选完全一致（都基于 candidateBlocks）。
-    //   返回包含 target 的那个候选对象；点页面背景（不属于任何对象）→ null。
+    // v1.16.0: 点选粒度——点哪个元素就选哪个（容器 / 图片 / 文字所在元素均可）。
+    //   仅排除：DocCenter 自己的 UI、编辑根(body)本身、铺满整页的容器（不允许选中整页）。
     function blockOf(target) {
       let el = (target && target.nodeType === 1) ? target : (target && target.parentElement);
       if (!el) return null;
       if (el.closest && el.closest(UI_SEL)) return null;
       const root = editableRoot();
       if (!root || !root.contains(el) || el === root) return null;
-      const cands = candidateBlocks();
-      for (const c of cands) { if (c === el || c.contains(el)) return c; }
-      return null;
+      if (tooBig(el)) return null; // 不允许选中铺满整页的容器
+      return el;
     }
 
     function isSelected(el) { return selected.indexOf(el) !== -1; }
@@ -4898,7 +4897,7 @@
         <button data-ms="delete" class="__dc_ms_danger" title="删除所选（Delete）">🗑 删除</button>
         <button data-ms="clear" title="清空选择（Esc）">✕ 清空</button>
         <span class="__dc_ms_sep"></span>
-        <span class="__dc_ms_hint">拖动整体移动 · <kbd>方向键</kbd>微调 · <kbd>Shift</kbd>+点击加减选</span>
+        <span class="__dc_ms_hint"><kbd>Shift</kbd>+点击 多选（容器/图片/文字）· 拖动整体移动 · <kbd>方向键</kbd>微调 · <kbd>Delete</kbd>删除</span>
       `;
       bar.addEventListener("mousedown", e => e.stopPropagation());
       bar.addEventListener("click", e => {
@@ -5020,18 +5019,14 @@
       ensureStyles();
       buildBar();
 
-      // mousedown(capture)：Alt+拖=框选；无修饰键命中已选对象=群组拖动；点空白=取消多选
+      // v1.16.0: mousedown(capture)——无修饰键命中已选元素=群组拖动；点选区外=取消多选。
+      //   框选已移除，多选改为 Shift+点击（见下方 click 监听）。
       document.addEventListener("mousedown", (e) => {
         if (e.button !== 0) return;
         if (e.target && e.target.closest && e.target.closest(UI_SEL)) return;
-        if (e.altKey) { // Alt+拖 → 框选（限可编辑区）
-          if (!isEditableCtx(e.target)) return;
-          startMarquee(e);
-          return;
-        }
         if (selected.length && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
-          const b = blockOf(e.target);
-          if (b && isSelected(b)) { startGroupDrag(e); return; }
+          const onSel = selected.some(el => el === e.target || (el.contains && el.contains(e.target)));
+          if (onSel) { startGroupDrag(e); return; }
           clearSelection(); // 点到选区外 → 取消多选（不阻止后续，让文字编辑正常）
         }
       }, true);
@@ -5067,7 +5062,7 @@
         else if (e.key === "Escape")     { clearSelection(); }
       }, true);
 
-      console.log("[saver] MultiSelect v1.15.5 ready (Alt+拖框选[相交即选] · Shift+点选 · 拖动/方向键群组移动 · Delete 删除)");
+      console.log("[saver] MultiSelect v1.16.0 ready (Shift+点击多选[点谁选谁] · 拖动/方向键群组移动 · Delete 删除；框选已移除)");
     }
 
     return { init, clear: clearSelection };
