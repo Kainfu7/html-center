@@ -318,12 +318,23 @@
     const existing = document.getElementById("__dc_more_menu");
     if (existing) { existing.remove(); return; }
     const rect = anchor.getBoundingClientRect();
+    // v1.17.6: 边界钳位
+    const MW = 240;
+    let mLeft = rect.left + rect.width / 2 - MW / 2; // 居中对齐按钮
+    let mTop = rect.bottom + 6;
+    if (mLeft < 8) mLeft = 8;
+    if (mLeft + MW > window.innerWidth - 8) {
+      mLeft = window.innerWidth - MW - 8;
+    }
+    if (mTop > window.innerHeight - 200) {
+      mTop = Math.max(8, rect.top - 200 - 6);
+    }
     const menu = document.createElement("div");
     menu.id = "__dc_more_menu";
     menu.style.cssText = `
       position: fixed; z-index: 2147483640;
-      top: ${rect.bottom + 6}px; left: ${rect.left - 80}px;
-      width: 240px; background: #1A1D23;
+      top: ${mTop}px; left: ${mLeft}px;
+      width: ${MW}px; background: #1A1D23;
       max-height: 70vh;
       overflow-y: auto;
       border: 1px solid rgba(201,169,97,0.3);
@@ -743,13 +754,23 @@
     const rect = anchor.getBoundingClientRect();
     const palette = document.createElement("div");
     palette.id = "__dc_color_palette";
+    // v1.17.6: 边界钳位——防止面板溢出视口
+    const PW = 232; // palette 固定宽度
+    let pLeft = rect.left;
+    let pTop = rect.bottom + 6;
+    if (pLeft + PW > window.innerWidth - 8) {
+      pLeft = Math.max(8, window.innerWidth - PW - 8); // 靠右对齐，留 8px 安全边距
+    }
+    if (pTop > window.innerHeight - 200) {
+      pTop = Math.max(8, rect.top - 200 - 6); // 下方放不下就翻到上方
+    }
     palette.style.cssText = `
       position: fixed; z-index: 2147483640;
-      top: ${rect.bottom + 6}px; left: ${rect.left}px;
+      top: ${pTop}px; left: ${pLeft}px;
       padding: 12px; background: #1A1D23;
       border: 1px solid rgba(201,169,97,0.3);
       border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,0.45);
-      width: 232px;
+      width: ${PW}px;
       max-height: 70vh;
       overflow-y: auto;
       animation: __dc_popIn .15s ease-out;
