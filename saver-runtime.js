@@ -380,19 +380,22 @@
       b.addEventListener("mousedown", (e) => e.preventDefault());
     });
     document.body.appendChild(menu);
-    // v1.17.6: 读实际渲染尺寸，精确边界钳位（居中对齐按钮）
-    const mr = menu.getBoundingClientRect();
-    const mw = mr.width, mh = mr.height;
-    const vw = document.documentElement.clientWidth || window.innerWidth;
-    const vh = document.documentElement.clientHeight || window.innerHeight;
-    let mx = rect.left + rect.width / 2 - mw / 2;
-    let my = rect.bottom + 6;
-    if (mx < 8) mx = 8;
-    if (mx + mw > vw - 8) mx = Math.max(8, vw - mw - 8);
-    if (my + mh > vh - 8) my = Math.max(8, rect.top - mh - 6);
-    menu.style.left = mx + "px";
-    menu.style.top = my + "px";
+    // v1.17.6: 先显示粗略位置，渲染后用 rAF 二次校准
+    menu.style.left = Math.max(8, rect.left + rect.width / 2 - 120) + "px"; // 120 = 240/2 估算
+    menu.style.top = (rect.bottom + 6) + "px";
     menu.style.visibility = "visible";
+    requestAnimationFrame(() => {
+      const r = menu.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const vh = document.documentElement.clientHeight || window.innerHeight;
+      // 左溢出
+      if (r.left < 8) menu.style.left = "8px";
+      // 右溢出
+      if (r.right > vw - 8) menu.style.left = Math.max(8, vw - r.width - 8) + "px";
+      // 下溢出 → 翻到上方
+      const r2 = menu.getBoundingClientRect();
+      if (r2.bottom > vh - 8) menu.style.top = Math.max(8, rect.top - r2.height - 6) + "px";
+    });
 
     menu.addEventListener("click", (e) => {
       const btn = e.target.closest(".__dc_mmbtn");
@@ -880,42 +883,32 @@
     palette.appendChild(closeRow);
 
     document.body.appendChild(palette);
-    // v1.17.6: 读实际渲染尺寸，做精确边界钳位
-    const pr = palette.getBoundingClientRect();
-    const pw = pr.width, ph = pr.height;
-    const vw = document.documentElement.clientWidth || window.innerWidth;
-    const vh = document.documentElement.clientHeight || window.innerHeight;
-    // 默认：左对齐按钮，显示在按钮下方
-    let useLeft = rect.left;
-    let useTop = rect.bottom + 6;
-    let useRight = null;
-    // 右溢出检测：调色板右边缘是否超出视口
-    if (useLeft + pw > vw - 8) {
-      // 靠右对齐：用 right 定位
-      useRight = 8;
-      useLeft = null;
-    }
-    // 左溢出检测
-    if (useLeft !== null && useLeft < 8) {
-      useLeft = 8;
-    }
-    // 下溢出检测：调色板底部是否超出视口
-    if (useTop + ph > vh - 8) {
-      // 翻到按钮上方
-      useTop = Math.max(8, rect.top - ph - 6);
-    }
-    // 应用样式
-    if (useLeft !== null) {
-      palette.style.left = useLeft + "px";
-      palette.style.right = "auto";
-    } else {
-      palette.style.left = "auto";
-      palette.style.right = useRight + "px";
-    }
-    palette.style.top = useTop + "px";
+    // v1.17.6: 先显示一个粗略位置，渲染后再精确调整（避免提前计算宽度不准确）
+    palette.style.left = Math.max(8, rect.left) + "px";
+    palette.style.top = (rect.bottom + 6) + "px";
     palette.style.visibility = "visible";
-    // v1.17.6 debug: 打印定位计算值（打开控制台可见）
-    console.log("[Palette] pw=" + pw + " ph=" + ph + " vw=" + vw + " vh=" + vh + " rect.left=" + rect.left + " rect.bottom=" + rect.bottom + " useLeft=" + useLeft + " useRight=" + useRight + " useTop=" + useTop);
+    // 用 rAF 二次校准：等浏览器渲染完后检查溢出并调整
+    requestAnimationFrame(() => {
+      const r = palette.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const vh = document.documentElement.clientHeight || window.innerHeight;
+      // 右溢出 → 靠右对齐
+      if (r.right > vw - 8) {
+        palette.style.left = "auto";
+        palette.style.right = "8px";
+      }
+      // 左溢出（防止翻到右侧后左溢出）
+      const r2 = palette.getBoundingClientRect();
+      if (r2.left < 8) {
+        palette.style.left = "8px";
+        palette.style.right = "auto";
+      }
+      // 下溢出 → 翻到按钮上方
+      const r3 = palette.getBoundingClientRect();
+      if (r3.bottom > vh - 8) {
+        palette.style.top = Math.max(8, rect.top - r3.height - 6) + "px";
+      }
+    });
 
     // 点外部关闭
     setTimeout(() => {
