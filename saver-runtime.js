@@ -318,24 +318,12 @@
     const existing = document.getElementById("__dc_more_menu");
     if (existing) { existing.remove(); return; }
     const rect = anchor.getBoundingClientRect();
-    // v1.17.6: 边界钳位（含 padding+border 完整渲染宽度）
-    const MW = 240, MP = 8 * 2, MB = 2;
-    const ME = MW + MP + MB;
-    let mLeft = rect.left + rect.width / 2 - ME / 2; // 居中对齐按钮（用完整宽度算）
-    let mTop = rect.bottom + 6;
-    if (mLeft < 8) mLeft = 8;
-    if (mLeft + ME > window.innerWidth - 8) {
-      mLeft = Math.max(8, window.innerWidth - ME - 8);
-    }
-    if (mTop > window.innerHeight - 200) {
-      mTop = Math.max(8, rect.top - 200 - 6);
-    }
     const menu = document.createElement("div");
     menu.id = "__dc_more_menu";
     menu.style.cssText = `
       position: fixed; z-index: 2147483640;
-      top: ${mTop}px; left: ${mLeft}px;
-      width: ${MW}px; background: #1A1D23;
+      top: -9999px; left: -9999px;
+      width: 240px; background: #1A1D23;
       max-height: 70vh;
       overflow-y: auto;
       border: 1px solid rgba(201,169,97,0.3);
@@ -344,6 +332,7 @@
       padding: 8px;
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
       animation: __dc_popIn .15s ease-out;
+      visibility: hidden;
     `;
     menu.innerHTML = `
       <div style="padding: 6px 8px 4px; color:#9CA3AF; font-size:10.5px; letter-spacing:0.4px; text-transform:uppercase; font-weight:600;">行高（line-height）</div>
@@ -391,6 +380,17 @@
       b.addEventListener("mousedown", (e) => e.preventDefault());
     });
     document.body.appendChild(menu);
+    // v1.17.6: 读实际渲染尺寸，精确边界钳位（居中对齐按钮）
+    const mr = menu.getBoundingClientRect();
+    const mw = mr.width, mh = mr.height;
+    let mx = rect.left + rect.width / 2 - mw / 2;
+    let my = rect.bottom + 6;
+    if (mx < 8) mx = 8;
+    if (mx + mw > window.innerWidth - 8) mx = Math.max(8, window.innerWidth - mw - 8);
+    if (my + mh > window.innerHeight - 8) my = Math.max(8, rect.top - mh - 6);
+    menu.style.left = mx + "px";
+    menu.style.top = my + "px";
+    menu.style.visibility = "visible";
 
     menu.addEventListener("click", (e) => {
       const btn = e.target.closest(".__dc_mmbtn");
@@ -755,24 +755,14 @@
     const rect = anchor.getBoundingClientRect();
     const palette = document.createElement("div");
     palette.id = "__dc_color_palette";
-    // v1.17.6: 边界钳位——防止面板溢出视口（PW 需含 padding+border 的完整渲染宽度）
-    const PW = 232, PP = 12 * 2, PB = 2; // width + padding*2 + border*2 ≈ 实际渲染宽度
-    const PE = PW + PP + PB;
-    let pLeft = rect.left;
-    let pTop = rect.bottom + 6;
-    if (pLeft + PE > window.innerWidth - 8) {
-      pLeft = Math.max(8, window.innerWidth - PE - 8); // 靠右对齐
-    }
-    if (pTop > window.innerHeight - 200) {
-      pTop = Math.max(8, rect.top - 200 - 6); // 下方放不下就翻到上方
-    }
+    // v1.17.6: 先挂 DOM 再读实际尺寸定位（100% 准确，无需猜 padding/border）
     palette.style.cssText = `
       position: fixed; z-index: 2147483640;
-      top: ${pTop}px; left: ${pLeft}px;
+      top: -9999px; left: -9999px;
       padding: 12px; background: #1A1D23;
       border: 1px solid rgba(201,169,97,0.3);
       border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,0.45);
-      width: ${PW}px;
+      width: 232px;
       max-height: 70vh;
       overflow-y: auto;
       animation: __dc_popIn .15s ease-out;
@@ -888,6 +878,24 @@
     palette.appendChild(closeRow);
 
     document.body.appendChild(palette);
+    // v1.17.6: 读实际渲染尺寸，做精确边界钳位
+    const pr = palette.getBoundingClientRect();
+    const pw = pr.width, ph = pr.height;
+    let fx = rect.left, fy = rect.bottom + 6;
+    // 右溢出 → 靠右对齐
+    if (fx + pw > window.innerWidth - 8) {
+      fx = Math.max(8, window.innerWidth - pw - 8);
+    }
+    // 左溢出 → 贴左
+    if (fx < 8) fx = 8;
+    // 下溢出 → 翻到按钮上方
+    if (fy + ph > window.innerHeight - 8) {
+      fy = Math.max(8, rect.top - ph - 6);
+    }
+    palette.style.left = fx + "px";
+    palette.style.top = fy + "px";
+    palette.style.visibility = "visible";
+
     // 点外部关闭
     setTimeout(() => {
       const off = (e) => {
