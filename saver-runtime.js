@@ -914,6 +914,8 @@
     }
     palette.style.top = useTop + "px";
     palette.style.visibility = "visible";
+    // v1.17.6 debug: 打印定位计算值（打开控制台可见）
+    console.log("[Palette] pw=" + pw + " ph=" + ph + " vw=" + vw + " vh=" + vh + " rect.left=" + rect.left + " rect.bottom=" + rect.bottom + " useLeft=" + useLeft + " useRight=" + useRight + " useTop=" + useTop);
 
     // 点外部关闭
     setTimeout(() => {
