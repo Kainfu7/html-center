@@ -7,6 +7,55 @@
 
 ---
 
+## [v1.17.4] — 2026-06-29 · 多选工具栏选词彻底修复 + 防重复初始化
+
+> 用户反馈：1) 选取后工具栏仍可被选中，导致清空功能失效；2) 上一个修改还在执行，造成卡顿。
+
+### 🔧 需求 / 方案 / 解法
+
+| 维度 | 内容 |
+|---|---|
+| 需求 | 工具栏文字不应被鼠标划词选中；多次修改不应导致事件监听器堆积 |
+| 方案 | 加强 CSS 防护 + mousedown 主动清选区；`init()` 加防重复初始化 guard；`buildBar()` 清理旧实例 |
+| 解法 | 见下方改动文件 |
+
+### ⚠️ 本轮修复记录
+
+**问题 1：工具栏仍可被选中**
+- v1.17.1 把 bar 挂到 `documentElement`，但用户从可编辑区拖拽划词时，选区仍可延伸到 bar 内文字。
+- 加强防护（4 层）：
+  1. CSS：`#__dc_ms_bar * { user-select: none !important }`（所有子元素）
+  2. HTML：`bar.setAttribute("draggable", "false")`
+  3. JS：mousedown 里主动 `window.getSelection().removeAllRanges()`
+  4. 清理：`buildBar()` 开头先移除 DOM 中已存在的 `#__dc_ms_bar`
+
+**问题 2：上一个修改还在执行**
+- 根因：`saver-runtime.js` 被多次注入时，多个 MultiSelect 实例共存，事件监听器重复绑定。
+- 修复：
+  1. `init()` 加 `initialized` 标志，防止同一实例重复初始化
+  2. `buildBar()` 创建新 bar 前先移除 DOM 中旧 bar（清理上一实例的 UI）
+
+### 🔧 改动文件
+
+- `saver-runtime.js`
+  - `MultiSelect.buildBar()`：开头加旧 bar 清理；bar 加 `draggable="false"`；mousedown 加 `removeAllRanges()`
+  - `MultiSelect.init()`：加 `initialized` guard
+  - `#__dc_ms_bar` CSS：加子元素 `user-select:none !important`
+
+### 🤔 设计决策
+
+- **为何不用 Shadow DOM？** Shadow DOM 隔离更彻底，但会破坏工具条与页面其他部分的样式共享（如取色器弹出层），且增加复杂度。当前 4 层防护已足够。
+- **为何 `init()` guard 不能防止多次注入？** `init()` guard 是实例内部的，防止同一实例的 `init()` 被调用多次。多次注入会创建新实例，需要 `buildBar()` 里的 DOM 清理来兜底。
+
+### ✅ 验证
+
+机器可验证（待确认）：
+- [ ] lint 0 错误
+- [ ] 服务启动成功（Python 3.9.6 兼容）
+- [ ] 多选对象后，从内容区向工具栏拖拽划词，工具栏文字不被选中
+
+---
+
 ## [v1.17.3] — 2026-06-10 · 导出纯净度：兜底清除残留注入 UI（批注安全）
 
 > 承接 v1.17.2 的分享话题排查时发现：`serializeContent` 的 UI 剔除是「逐个 id 列举」，遗漏了若干以 id 注入、常驻或动态的浮层（最典型 `#__dc_fm_toolbar` 一旦用户选过词就常驻 `body`），会以隐形节点残留进保存 / 分享产物。

@@ -4746,11 +4746,13 @@
           z-index: 2147483643; display: none; align-items: center; gap: 8px;
           flex-wrap: wrap; max-width: calc(100vw - 32px); justify-content: center;
           user-select: none !important; -webkit-user-select: none !important;
+          -moz-user-select: none !important; -ms-user-select: none !important;
           padding: 8px 12px; border-radius: 12px;
           background: linear-gradient(135deg,#4C1D95,#5B21B6); color: #fff;
           border: 1px solid rgba(167,139,250,0.5); box-shadow: 0 12px 32px rgba(0,0,0,0.45);
           font: 12px -apple-system,"PingFang SC",sans-serif;
         }
+        #__dc_ms_bar * { user-select: none !important; -webkit-user-select: none !important; }
         #__dc_ms_bar .__dc_ms_count { font-weight: 600; padding-right: 4px; }
         #__dc_ms_bar .__dc_ms_count b { color: #DDD6FE; font-size: 14px; }
         #__dc_ms_bar .__dc_ms_sep { width: 1px; height: 18px; background: rgba(255,255,255,0.2); }
@@ -4909,9 +4911,13 @@
     }
 
     function buildBar() {
+      // v1.17.4: 防止多次注入——先移除 DOM 中可能已存在的旧 bar（来自上一次注入的实例），避免多个 bar 共存
+      const old = document.getElementById("__dc_ms_bar");
+      if (old) { try { old.remove(); } catch (_) {} }
       bar = document.createElement("div");
       bar.id = "__dc_ms_bar";
-      bar.setAttribute("contenteditable", "false"); // v1.16.3: 脱离可编辑根，工具条文字不可选词、按钮可正常点击
+      bar.setAttribute("contenteditable", "false");
+      bar.setAttribute("draggable", "false"); // 防止被拖拽选词
       bar.innerHTML = `
         <span class="__dc_ms_count">已选 <b>0</b> 个对象</span>
         <span class="__dc_ms_sep"></span>
@@ -4947,9 +4953,11 @@
         <span class="__dc_ms_hint"><kbd>Shift</kbd>+点击多选 · 拖动移动 · 对齐需≥2 · 分布需≥3</span>
       `;
       // v1.17.0: 取色器需要正常聚焦/弹出，故 input 上的 mousedown 不 preventDefault（其余区域仍防选词/夺焦）
+      // v1.17.4: 主动清除可能延伸到 bar 的文字选区，防止工具条文字被选中高亮
       bar.addEventListener("mousedown", e => {
         e.stopPropagation();
         if (!(e.target && e.target.closest && e.target.closest("input"))) e.preventDefault();
+        try { const s = window.getSelection(); if (s && s.rangeCount) s.removeAllRanges(); } catch (_) {}
       });
       bar.addEventListener("click", e => {
         const btn = e.target.closest("button"); if (!btn) return;
@@ -5178,7 +5186,10 @@
       document.addEventListener("mouseup", onUp, true);
     }
 
+    let initialized = false;
     function init() {
+      if (initialized) return; // v1.17.4: 防重复初始化，避免事件监听器重复绑定
+      initialized = true;
       ensureStyles();
       buildBar();
 

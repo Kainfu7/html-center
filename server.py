@@ -16,6 +16,8 @@ HTML Document Center - 本地 HTML 文档工作台
 - 所有路径操作都通过 _resolve_safe() 校验必须在 scan_roots 白名单内
 """
 
+from __future__ import annotations
+
 import json
 import os
 import re

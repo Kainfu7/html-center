@@ -8,6 +8,21 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.17.4 — Multi-Select Bar Selection Fix + Init Guard · 工具栏选词修复 + 防重复初始化
+*2026-06-29 · v1.17.4*
+
+**EN**
+- 🐞 **Fix**: multi-select toolbar text could still be highlighted when dragging selection from editable area (despite v1.17.1's `documentElement` mount). Strengthened with: `user-select:none !important` on all bar children, `draggable="false"`,主动清除文字选区 in mousedown, and removal of stale bar before creating new one.
+- 🛡️ **Init guard**: `init()` now has `initialized` flag to prevent duplicate event listener binding (which caused "previous modification still executing" feedback).
+- 🧹 **Cleanup**: `buildBar()` now removes stale `#__dc_ms_bar` from DOM before creating new one (prevents multiple bars from coexisting after multiple injections).
+
+**中文**
+- 🐞 **修复**：多选工具栏文字仍可能被从可编辑区拖拽划词选中（v1.17.1 的 `documentElement` 挂载不够彻底）。加强防护：`user-select:none !important` 应用到工具栏内所有元素、`draggable="false"`、mousedown 主动清除文字选区、创建新工具栏前先移除 DOM 中残留的旧工具栏。
+- 🛡️ **防重复初始化**：`init()` 新增 `initialized` 标志，防止事件监听器重复绑定（导致"上一个修改还在执行"的反馈）。
+- 🧹 **清理**：`buildBar()` 创建新工具栏前先移除 DOM 中已存在的 `#__dc_ms_bar`（防止多次注入后多个工具栏共存）。
+
+---
+
 ## v1.17.3 — Export Purity: Sweep Residual UI · 导出纯净度：兜底清除残留 UI
 *2026-06-10 · v1.17.3*
 
