@@ -583,6 +583,13 @@
         return false;
       }
     }
+    // v1.17.4: 强制保持选区——确保 _savedRange 是最新的，让下次调整时 restoreSelection() 能成功
+    try {
+      const s = window.getSelection();
+      if (s && s.rangeCount > 0 && !s.isCollapsed) {
+        _savedRange = s.getRangeAt(0).cloneRange();
+      }
+    } catch (_) {}
   }
 
   // v1.14.x: 跨元素选区兜底——把选区覆盖的每个文本节点单独套上带 style 的 span。
@@ -838,6 +845,18 @@
     customWrap.appendChild(customInput);
     customWrap.appendChild(customLabel);
     palette.appendChild(customWrap);
+
+    // v1.17.4: 加「✕ 关闭」按钮，让用户明确知道怎么关
+    const closeRow = document.createElement("div");
+    closeRow.style.cssText = "display:flex; justify-content:flex-end; margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.1);";
+    const closeBtn = document.createElement("button");
+    closeBtn.textContent = "✕ 关闭";
+    closeBtn.style.cssText = "padding:4px 12px; background:rgba(255,255,255,0.08); color:#9CA3AF; border:1px solid rgba(255,255,255,0.14); border-radius:4px; cursor:pointer; font-size:11px;";
+    closeBtn.addEventListener("mouseenter", () => { closeBtn.style.background = "rgba(255,255,255,0.15)"; closeBtn.style.color = "#E5E7EB"; });
+    closeBtn.addEventListener("mouseleave", () => { closeBtn.style.background = "rgba(255,255,255,0.08)"; closeBtn.style.color = "#9CA3AF"; });
+    closeBtn.addEventListener("click", (e) => { e.stopPropagation(); palette.remove(); });
+    closeRow.appendChild(closeBtn);
+    palette.appendChild(closeRow);
 
     document.body.appendChild(palette);
     // 点外部关闭
@@ -1456,7 +1475,12 @@
         h.style.left = (window.scrollX + p.x - 6) + "px";
         h.style.top  = (window.scrollY + p.y - 6) + "px";
         h.dataset.corner = p.cls.replace("__dc_h_", "");
-        h.addEventListener("mousedown", (e) => startResize(e, img, h.dataset.corner));
+        // v1.17.4: 用 stopImmediatePropagation 确保 resize 的 mousedown 不被其他 capture 阶段监听器拦截
+        h.addEventListener("mousedown", (e) => {
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          startResize(e, img, h.dataset.corner);
+        });
         document.body.appendChild(h);
         handles.push(h);
       });
@@ -2403,7 +2427,8 @@
         selectedBlock.classList.remove("__dc_block_selected");
         selectedBlock = null;
       }
-      if (popover) popover.style.display = "none";
+      // v1.17.4: 彻底移除 popover（而非隐藏），防止多次选中后多个 popover 累积在 DOM 里
+      if (popover) { try { popover.remove(); } catch (_) {} popover = null; }
       removeIndicators();
     }
 
@@ -4723,7 +4748,7 @@
   //   第二期再加：对齐(左/中/右/上/中/下) + 等距分布 + 批量改样式。
   // ═══════════════════════════════════════════════════════════════════════════
   const MultiSelect = (function () {
-    const UI_SEL = "#__dc_toolbar, #__dc_ms_bar, #__dc_ms_marquee, #__dc_pos_popover, #__dc_img_popover, #__dc_block_popover, #__dc_color_palette, #__dc_more_menu, #__dc_rhythm_modal, #__dc_shape_popover, #__dc_fm_toolbar, #__dc_anno_popover, #__dc_anno_trigger, .__dc_anno_pop, .__dc_spacing_indicator";
+    const UI_SEL = "#__dc_toolbar, #__dc_ms_bar, #__dc_ms_marquee, #__dc_pos_popover, #__dc_img_popover, #__dc_block_popover, #__dc_color_palette, #__dc_more_menu, #__dc_rhythm_modal, #__dc_shape_popover, #__dc_fm_toolbar, #__dc_anno_popover, #__dc_anno_trigger, .__dc_anno_pop, .__dc_spacing_indicator, .__dc_img_handle";
     const MOVED = 4; // 区分点击 / 拖动的像素阈值
     let selected = [];
     let bar = null;
@@ -5200,6 +5225,8 @@
       document.addEventListener("mousedown", (e) => {
         if (e.button !== 0) return;
         if (e.target && e.target.closest && e.target.closest(UI_SEL)) return;
+        // v1.17.4: 如果点在已被 ImageEditor 选中的图片上，让 ImageEditor 处理（不拦截）
+        if (e.target && e.target.tagName === "IMG" && e.target.classList.contains("__dc_img_selected")) return;
         if (e.shiftKey) { e.preventDefault(); return; } // 阻止文字选区，交给 click 做加减选
         if (selected.length && !e.metaKey && !e.ctrlKey) {
           const onSel = selected.some(el => el === e.target || (el.contains && el.contains(e.target)));

@@ -8,6 +8,21 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.17.5 — Toolbar Close Fix + Selection Persistence · 工具栏关闭修复 + 选中状态保持
+*2026-06-29 · v1.17.5*
+
+**EN**
+- 🐞 **Fix**: all popovers (block spacing, color palette, etc.) can now be closed reliably. `deselectBlock()` now removes popover from DOM (instead of hiding), preventing multiple popovers from accumulating.
+- 🎨 **Color palette**: added « ✕ Close » button to `#__dc_color_palette` (was missing; users had to click outside to close).
+- 🎯 **Selection persistence**: `applyInlineStyleToSelection()` now forcibly re-saves `_savedRange` at the end, ensuring font-size/color adjustments can be applied consecutively without re-selecting text.
+
+**中文**
+- 🐞 **修复**：所有 popover（块间距、调色板等）现在都能可靠关闭。`deselectBlock()` 现在从 DOM 中移除 popover（而非隐藏），防止多个 popover 累积。
+- 🎨 **调色板**：给 `#__dc_color_palette` 加「✕ 关闭」按钮（之前缺失；用户只能点外部关闭）。
+- 🎯 **选中状态保持**：`applyInlineStyleToSelection()` 最后强制重新保存 `_savedRange`，确保调整字体大小/颜色后可以连贯继续调整，无需重新选中文字。
+
+---
+
 ## v1.17.4 — Multi-Select Bar Selection Fix + Init Guard · 工具栏选词修复 + 防重复初始化
 *2026-06-29 · v1.17.4*
 
