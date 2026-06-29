@@ -26,6 +26,12 @@
   const FILE_PATH = CTX.filePath;
   const IN_IFRAME = !!CTX.inIframe;
   const MODE = CTX.mode || "html";  // v1.3: "html" | "md"
+  // v1.17.6: 全局 Escape 关闭最上层弹窗
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const ids = ["__dc_color_palette","__dc_more_menu","__dc_block_popover","__dc_shape_popover","__dc_anno_popover","__dc_img_popover","__dc_pos_popover","__dc_rhythm_modal"];
+    for (const id of ids) { const el = document.getElementById(id); if (el) { el.remove(); break; } }
+  }, true);
 
   // ───────────────────────────────────────────────────────────────────────────
   // 通信：与父窗口（app.js）
@@ -379,23 +385,23 @@
     menu.querySelectorAll(".__dc_mmbtn").forEach(b => {
       b.addEventListener("mousedown", (e) => e.preventDefault());
     });
+    // v1.17.6: 同步读实际尺寸，一次算准
+    menu.style.visibility = "hidden";
+    menu.style.left = "0px";
+    menu.style.top = "0px";
     document.body.appendChild(menu);
-    // v1.17.6: 先显示粗略位置，渲染后用 rAF 二次校准
-    menu.style.left = Math.max(8, rect.left + rect.width / 2 - 120) + "px"; // 120 = 240/2 估算
-    menu.style.top = (rect.bottom + 6) + "px";
+    const mr = menu.getBoundingClientRect();
+    const mw = mr.width, mh = mr.height;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const vh = document.documentElement.clientHeight || window.innerHeight;
+    let mx = rect.left + rect.width / 2 - mw / 2;
+    let my = rect.bottom + 6;
+    if (mx < 8) mx = 8;
+    if (mx + mw > vw - 8) mx = Math.max(8, vw - mw - 8);
+    if (my + mh > vh - 8) my = Math.max(8, rect.top - mh - 6);
+    menu.style.left = mx + "px";
+    menu.style.top = my + "px";
     menu.style.visibility = "visible";
-    requestAnimationFrame(() => {
-      const r = menu.getBoundingClientRect();
-      const vw = document.documentElement.clientWidth || window.innerWidth;
-      const vh = document.documentElement.clientHeight || window.innerHeight;
-      // 左溢出
-      if (r.left < 8) menu.style.left = "8px";
-      // 右溢出
-      if (r.right > vw - 8) menu.style.left = Math.max(8, vw - r.width - 8) + "px";
-      // 下溢出 → 翻到上方
-      const r2 = menu.getBoundingClientRect();
-      if (r2.bottom > vh - 8) menu.style.top = Math.max(8, rect.top - r2.height - 6) + "px";
-    });
 
     menu.addEventListener("click", (e) => {
       const btn = e.target.closest(".__dc_mmbtn");
@@ -822,6 +828,18 @@
       return row;
     }
 
+    // v1.17.6: 关闭按钮挂顶部（始终可见），sticky 防滚动遮挡
+    const closeRow = document.createElement("div");
+    closeRow.style.cssText = "position:sticky; top:0; z-index:2; display:flex; justify-content:flex-end; margin-bottom:8px; padding-bottom:8px; border-bottom:1px solid rgba(255,255,255,0.1); background:#1A1D23;";
+    const closeBtn = document.createElement("button");
+    closeBtn.textContent = "✕ 关闭";
+    closeBtn.style.cssText = "padding:4px 12px; background:rgba(255,255,255,0.08); color:#9CA3AF; border:1px solid rgba(255,255,255,0.14); border-radius:4px; cursor:pointer; font-size:11px;";
+    closeBtn.addEventListener("mouseenter", () => { closeBtn.style.background = "rgba(255,255,255,0.15)"; closeBtn.style.color = "#E5E7EB"; });
+    closeBtn.addEventListener("mouseleave", () => { closeBtn.style.background = "rgba(255,255,255,0.08)"; closeBtn.style.color = "#9CA3AF"; });
+    closeBtn.addEventListener("click", (e) => { e.stopPropagation(); palette.remove(); });
+    closeRow.appendChild(closeBtn);
+    palette.appendChild(closeRow);
+
     palette.appendChild(makeLabel("预设"));
     palette.appendChild(makeRow(PRESETS_ROW1));
     palette.appendChild(makeRow(PRESETS_ROW2));
@@ -870,45 +888,39 @@
     customWrap.appendChild(customLabel);
     palette.appendChild(customWrap);
 
-    // v1.17.4: 加「✕ 关闭」按钮，让用户明确知道怎么关
-    const closeRow = document.createElement("div");
-    closeRow.style.cssText = "display:flex; justify-content:flex-end; margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.1);";
-    const closeBtn = document.createElement("button");
-    closeBtn.textContent = "✕ 关闭";
-    closeBtn.style.cssText = "padding:4px 12px; background:rgba(255,255,255,0.08); color:#9CA3AF; border:1px solid rgba(255,255,255,0.14); border-radius:4px; cursor:pointer; font-size:11px;";
-    closeBtn.addEventListener("mouseenter", () => { closeBtn.style.background = "rgba(255,255,255,0.15)"; closeBtn.style.color = "#E5E7EB"; });
-    closeBtn.addEventListener("mouseleave", () => { closeBtn.style.background = "rgba(255,255,255,0.08)"; closeBtn.style.color = "#9CA3AF"; });
-    closeBtn.addEventListener("click", (e) => { e.stopPropagation(); palette.remove(); });
-    closeRow.appendChild(closeBtn);
-    palette.appendChild(closeRow);
-
+    // v1.17.6: 挂 DOM 但先隐藏，同步读实际尺寸，一次算准
+    palette.style.visibility = "hidden";
+    palette.style.left = "0px";
+    palette.style.top = "0px";
     document.body.appendChild(palette);
-    // v1.17.6: 先显示一个粗略位置，渲染后再精确调整（避免提前计算宽度不准确）
-    palette.style.left = Math.max(8, rect.left) + "px";
-    palette.style.top = (rect.bottom + 6) + "px";
+    const pr = palette.getBoundingClientRect();
+    const pw = pr.width, ph = pr.height;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const vh = document.documentElement.clientHeight || window.innerHeight;
+    // 计算位置
+    let finalLeft = rect.left;
+    let finalTop  = rect.bottom + 6;
+    let finalRight = null;
+    // 右溢出 → 靠右对齐
+    if (finalLeft + pw > vw - 8) { finalRight = 8; finalLeft = null; }
+    // 左溢出
+    if (finalLeft !== null && finalLeft < 8) finalLeft = 8;
+    // 下溢出 → 翻到按钮上方
+    if (finalTop + ph > vh - 8) {
+      finalTop = Math.max(8, rect.top - ph - 6);
+    }
+    // 上溢出（翻到上方后可能 top < 8）
+    if (finalTop < 8) finalTop = 8;
+    // 应用
+    if (finalLeft !== null) {
+      palette.style.left = finalLeft + "px";
+      palette.style.right = "auto";
+    } else {
+      palette.style.left = "auto";
+      palette.style.right = finalRight + "px";
+    }
+    palette.style.top = finalTop + "px";
     palette.style.visibility = "visible";
-    // 用 rAF 二次校准：等浏览器渲染完后检查溢出并调整
-    requestAnimationFrame(() => {
-      const r = palette.getBoundingClientRect();
-      const vw = document.documentElement.clientWidth || window.innerWidth;
-      const vh = document.documentElement.clientHeight || window.innerHeight;
-      // 右溢出 → 靠右对齐
-      if (r.right > vw - 8) {
-        palette.style.left = "auto";
-        palette.style.right = "8px";
-      }
-      // 左溢出（防止翻到右侧后左溢出）
-      const r2 = palette.getBoundingClientRect();
-      if (r2.left < 8) {
-        palette.style.left = "8px";
-        palette.style.right = "auto";
-      }
-      // 下溢出 → 翻到按钮上方
-      const r3 = palette.getBoundingClientRect();
-      if (r3.bottom > vh - 8) {
-        palette.style.top = Math.max(8, rect.top - r3.height - 6) + "px";
-      }
-    });
 
     // 点外部关闭
     setTimeout(() => {
