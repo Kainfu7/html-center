@@ -383,11 +383,13 @@
     // v1.17.6: 读实际渲染尺寸，精确边界钳位（居中对齐按钮）
     const mr = menu.getBoundingClientRect();
     const mw = mr.width, mh = mr.height;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const vh = document.documentElement.clientHeight || window.innerHeight;
     let mx = rect.left + rect.width / 2 - mw / 2;
     let my = rect.bottom + 6;
     if (mx < 8) mx = 8;
-    if (mx + mw > window.innerWidth - 8) mx = Math.max(8, window.innerWidth - mw - 8);
-    if (my + mh > window.innerHeight - 8) my = Math.max(8, rect.top - mh - 6);
+    if (mx + mw > vw - 8) mx = Math.max(8, vw - mw - 8);
+    if (my + mh > vh - 8) my = Math.max(8, rect.top - mh - 6);
     menu.style.left = mx + "px";
     menu.style.top = my + "px";
     menu.style.visibility = "visible";
@@ -881,19 +883,36 @@
     // v1.17.6: 读实际渲染尺寸，做精确边界钳位
     const pr = palette.getBoundingClientRect();
     const pw = pr.width, ph = pr.height;
-    let fx = rect.left, fy = rect.bottom + 6;
-    // 右溢出 → 靠右对齐
-    if (fx + pw > window.innerWidth - 8) {
-      fx = Math.max(8, window.innerWidth - pw - 8);
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const vh = document.documentElement.clientHeight || window.innerHeight;
+    // 默认：左对齐按钮，显示在按钮下方
+    let useLeft = rect.left;
+    let useTop = rect.bottom + 6;
+    let useRight = null;
+    // 右溢出检测：调色板右边缘是否超出视口
+    if (useLeft + pw > vw - 8) {
+      // 靠右对齐：用 right 定位
+      useRight = 8;
+      useLeft = null;
     }
-    // 左溢出 → 贴左
-    if (fx < 8) fx = 8;
-    // 下溢出 → 翻到按钮上方
-    if (fy + ph > window.innerHeight - 8) {
-      fy = Math.max(8, rect.top - ph - 6);
+    // 左溢出检测
+    if (useLeft !== null && useLeft < 8) {
+      useLeft = 8;
     }
-    palette.style.left = fx + "px";
-    palette.style.top = fy + "px";
+    // 下溢出检测：调色板底部是否超出视口
+    if (useTop + ph > vh - 8) {
+      // 翻到按钮上方
+      useTop = Math.max(8, rect.top - ph - 6);
+    }
+    // 应用样式
+    if (useLeft !== null) {
+      palette.style.left = useLeft + "px";
+      palette.style.right = "auto";
+    } else {
+      palette.style.left = "auto";
+      palette.style.right = useRight + "px";
+    }
+    palette.style.top = useTop + "px";
     palette.style.visibility = "visible";
 
     // 点外部关闭
