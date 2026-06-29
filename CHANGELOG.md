@@ -8,6 +8,23 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.17.7 — Popover Position Fix + Escape Close · 弹窗定位修复 + Escape关闭
+*2026-06-29 · v1.17.7*
+
+**EN**
+- 🐞 **Fix**: color palette and more menu now position correctly (no off-screen overflow). Root cause: `requestAnimationFrame` approach had race conditions and `right`/`left` conflicts. Fix: synchronous dimension computation (append hidden → read `getBoundingClientRect()` → compute position → show).
+- 🎯 **Close button**: moved to top of color palette (was at bottom, invisible if content tall). Added `position: sticky; top: 0;` to keep it visible when scrolling.
+- ⌨️ **Global Escape**: added global `keydown` listener that closes the topmost popup (checks `__dc_color_palette`, `__dc_more_menu`, etc.). Users can now press `Escape` to close any open panel.
+- 🐞 **Fix**: overflow logic bug in color palette positioning (condition was always false). Rewrote to simple `if (finalTop + ph > vh - 8)` check.
+
+**中文**
+- 🐞 **修复**：调色板和更多菜单现在定位准确（不再溢出屏幕）。根因：`requestAnimationFrame` 方案存在竞争条件且 `right`/`left` 冲突。修复：同步尺寸计算（挂 DOM(隐藏) → 读 `getBoundingClientRect()` → 计算位置 → 显示）。
+- 🎯 **关闭按钮**：移到调色板顶部（之前在底部，内容长时不可见）。加 `position: sticky; top: 0;` 确保滚动时始终可见。
+- ⌨️ **全局 Escape**：加全局 `keydown` 监听，关闭最上层弹窗（依次检查各 popover ID）。用户现在可以按 `Escape` 关闭任何打开的面板。
+- 🐞 **修复**：调色板定位的下溢出逻辑 bug（条件永远为 false）。重写为简单检查。
+
+---
+
 ## v1.17.6 — Button Click Fix + Panel Overflow Guard · 按钮修复 + 面板溢出防护
 *2026-06-29 · v1.17.6*
 
