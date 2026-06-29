@@ -318,13 +318,14 @@
     const existing = document.getElementById("__dc_more_menu");
     if (existing) { existing.remove(); return; }
     const rect = anchor.getBoundingClientRect();
-    // v1.17.6: 边界钳位
-    const MW = 240;
-    let mLeft = rect.left + rect.width / 2 - MW / 2; // 居中对齐按钮
+    // v1.17.6: 边界钳位（含 padding+border 完整渲染宽度）
+    const MW = 240, MP = 8 * 2, MB = 2;
+    const ME = MW + MP + MB;
+    let mLeft = rect.left + rect.width / 2 - ME / 2; // 居中对齐按钮（用完整宽度算）
     let mTop = rect.bottom + 6;
     if (mLeft < 8) mLeft = 8;
-    if (mLeft + MW > window.innerWidth - 8) {
-      mLeft = window.innerWidth - MW - 8;
+    if (mLeft + ME > window.innerWidth - 8) {
+      mLeft = Math.max(8, window.innerWidth - ME - 8);
     }
     if (mTop > window.innerHeight - 200) {
       mTop = Math.max(8, rect.top - 200 - 6);
@@ -754,12 +755,13 @@
     const rect = anchor.getBoundingClientRect();
     const palette = document.createElement("div");
     palette.id = "__dc_color_palette";
-    // v1.17.6: 边界钳位——防止面板溢出视口
-    const PW = 232; // palette 固定宽度
+    // v1.17.6: 边界钳位——防止面板溢出视口（PW 需含 padding+border 的完整渲染宽度）
+    const PW = 232, PP = 12 * 2, PB = 2; // width + padding*2 + border*2 ≈ 实际渲染宽度
+    const PE = PW + PP + PB;
     let pLeft = rect.left;
     let pTop = rect.bottom + 6;
-    if (pLeft + PW > window.innerWidth - 8) {
-      pLeft = Math.max(8, window.innerWidth - PW - 8); // 靠右对齐，留 8px 安全边距
+    if (pLeft + PE > window.innerWidth - 8) {
+      pLeft = Math.max(8, window.innerWidth - PE - 8); // 靠右对齐
     }
     if (pTop > window.innerHeight - 200) {
       pTop = Math.max(8, rect.top - 200 - 6); // 下方放不下就翻到上方
