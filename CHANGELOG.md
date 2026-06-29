@@ -8,6 +8,29 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## v1.17.6 — Button Click Fix + Panel Overflow Guard · 按钮修复 + 面板溢出防护
+*2026-06-29 · v1.17.6*
+
+**EN**
+- 🐞 **Fix**: toolbar buttons (B/I/U/align/highlight/undo/redo) now work reliably even when text selection was lost before click. Root cause: `execCommand` ran on empty selection → no-op. Fix: added `restoreSelection()` before every `execCommand` call in the bar click handler.
+- 📐 **Overflow guard**: all popovers now have `max-height` (70vh~75vh) + `overflow-y: auto` to prevent content from overflowing the viewport after adding close buttons:
+  - `#__dc_color_palette` → max-height: 70vh
+  - `#__dc_more_menu` → max-height: 70vh
+  - `#__dc_block_popover` → max-height: 75vh
+  - `#__dc_shape_popover` → max-height: 75vh
+  - `#__dc_anno_popover` → max-height: 70vh
+
+**中文**
+- 🐞 **修复**：工具栏按钮（加粗/斜体/下划线/对齐/高亮/撤销/重做）现在在选区丢失后点击仍能正常工作。根因：`execCommand` 在空选区上执行为空操作。修复：在每次 `execCommand` 前调用 `restoreSelection()` 恢复选区。
+- 📐 **溢出防护**：所有弹出面板统一加了 `max-height`(70vh~75vh) + `overflow-y: auto`，防止新增关闭按钮后内容超出屏幕：
+  - 调色板 → 70vh
+  - 更多菜单 → 70vh
+  - 块间距编辑器 → 75vh
+  - 形状编辑器 → 75vh
+  - 批注弹窗 → 70vh
+
+---
+
 ## v1.17.5 — Toolbar Close Fix + Selection Persistence · 工具栏关闭修复 + 选中状态保持
 *2026-06-29 · v1.17.5*
 

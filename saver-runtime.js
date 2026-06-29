@@ -252,6 +252,8 @@
       const cmd = btn.getAttribute("data-cmd");
       const val = btn.getAttribute("data-val") || null;
       if (cmd) {
+        // v1.17.5: 先恢复选区，防止点击按钮时选区已丢失导致 execCommand 无效
+        restoreSelection();
         // v1.11.1: 对齐命令需要 styleWithCSS = false（让浏览器用 align 属性）
         if (cmd.indexOf("justify") === 0) {
           try { document.execCommand("styleWithCSS", false, true); } catch (_) {}
@@ -322,6 +324,8 @@
       position: fixed; z-index: 2147483640;
       top: ${rect.bottom + 6}px; left: ${rect.left - 80}px;
       width: 240px; background: #1A1D23;
+      max-height: 70vh;
+      overflow-y: auto;
       border: 1px solid rgba(201,169,97,0.3);
       border-radius: 10px;
       box-shadow: 0 12px 32px rgba(0,0,0,0.45);
@@ -746,6 +750,8 @@
       border: 1px solid rgba(201,169,97,0.3);
       border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,0.45);
       width: 232px;
+      max-height: 70vh;
+      overflow-y: auto;
       animation: __dc_popIn .15s ease-out;
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
     `;
@@ -930,6 +936,8 @@
           position: absolute;
           z-index: 2147483641;
           width: 300px;
+          max-height: 70vh;
+          overflow-y: auto;
           background: #fff;
           border: 1px solid #E5E7EB;
           border-radius: 10px;
@@ -1949,6 +1957,8 @@
           font-family: -apple-system, 'PingFang SC', sans-serif;
           color: #E5E7EB;
           min-width: 320px;
+          max-height: 75vh;
+          overflow-y: auto;
           animation: __dc_popIn 0.16s ease-out;
         }
         #__dc_block_popover .__dc_bp_head {
@@ -3528,6 +3538,8 @@
         box-shadow: 0 6px 24px rgba(0,0,0,0.18);
         padding: 10px 12px 12px;
         min-width: 280px; max-width: 340px;
+        max-height: 75vh;
+        overflow-y: auto;
         font-family: -apple-system, "PingFang SC", system-ui, sans-serif;
         font-size: 12px;
         color: #333;
