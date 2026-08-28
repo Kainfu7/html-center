@@ -2,7 +2,7 @@
 HTML Document Center - 本地 HTML 文档工作台
 ==========================================
 
-端口: 9901（与 codebuddy-dashboard 的 9900 独立运行）
+端口: 10170（与 codebuddy-dashboard 的 9900 独立运行）
 配置: ~/.codebuddy/html-doc-center/config.json
 启动: python3 server.py
 
@@ -41,7 +41,12 @@ except ImportError:
 # ─────────────────────────────────────────────────────────────────────────────
 # 动态工作区：取 server.py 所在目录的父目录（即 html-doc-center 的上一级）
 # 这样无论项目放在哪里都能正确解析相对路径
-_INSTALL_DIR = os.path.dirname(os.path.abspath(__file__))
+# v1.18: PyInstaller 打包支持——frozen 模式下 __file__ 指向临时解压目录，
+#        需用 sys._MEIPASS 定位打包进来的资源（web/、saver-runtime.js）
+if getattr(sys, "frozen", False):
+    _INSTALL_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+else:
+    _INSTALL_DIR = os.path.dirname(os.path.abspath(__file__))
 WORKSPACE = os.path.dirname(_INSTALL_DIR)
 CONFIG_DIR = os.path.expanduser("~/.codebuddy/html-doc-center")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
@@ -69,7 +74,7 @@ DEFAULT_CONFIG = {
     "snapshot_debounce_ms": 2000,
     "snapshot_retention_days": 7,
     "tree_auto_refresh_seconds": 10,  # v1.10.0: 目录树自动刷新周期；0=关闭，5/10/30/60 可选
-    "port": 9901,
+    "port": 10170,
 }
 
 # 目录扫描缓存（3 秒 TTL，避免高频扫盘）
@@ -137,7 +142,17 @@ def cleanup_dead_favorites(cfg: dict) -> int:
 # ─────────────────────────────────────────────────────────────────────────────
 def _log(msg: str):
     ts = datetime.now().strftime("%H:%M:%S")
-    print(f"[{ts}] {msg}", flush=True)
+    line = f"[{ts}] {msg}"
+    print(line, flush=True)
+    # 打包版（windowed）stdout 会被丢弃，额外写文件便于排查
+    if getattr(sys, "frozen", False):
+        try:
+            _log_dir = os.path.expanduser("~/.doccenter")
+            os.makedirs(_log_dir, exist_ok=True)
+            with open(os.path.join(_log_dir, "app.log"), "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except Exception:
+            pass
 
 
 def load_config() -> dict:
@@ -674,7 +689,7 @@ def inject_saver(html: str, file_path: str) -> str:
         '<script>\n'
         'window.__DOC_CENTER__ = {\n'
         f'  filePath: "{safe_path}",\n'
-        '  serverOrigin: window.location.origin || "http://localhost:9901",\n'
+        '  serverOrigin: window.location.origin || "http://localhost:10170",\n'
         '  inIframe: window.self !== window.top\n'
         '};\n'
         '</script>\n'
@@ -749,7 +764,7 @@ async def handle_file(request):
             injected = inject_saver(content, str(safe))
         else:
             # .md → 壳子包装
-            port = int(cfg.get("port", 9901))
+            port = int(cfg.get("port", 10170))
             injected = render_md_shell(safe, port)
     except FileNotFoundError as e:
         return web.json_response({"ok": False, "error": f"模板缺失: {e}"}, status=500)
@@ -1544,7 +1559,7 @@ async def handle_changelog(request):
 
 async def handle_changelog_raw(request):
     """GET /api/changelog-raw - 返回 CHANGELOG.md 原文（text/plain），供前端 marked 渲染"""
-    md_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "CHANGELOG.md")
+    md_path = os.path.join(_INSTALL_DIR, "CHANGELOG.md")
     if not os.path.exists(md_path):
         return web.Response(text="# Changelog\n\n（尚未生成）\n", content_type="text/plain", charset="utf-8")
     try:
@@ -1751,15 +1766,112 @@ def main():
     cfg = app["config"]
     cleanup_old_snapshots(cfg)
     cleanup_dead_favorites(cfg)  # v1.6: 启动时清理失效收藏
-    port = int(cfg.get("port", 9901))
+    port = int(cfg.get("port", 10170))
+
+    # v1.18.1: 端口被占用时自动向后找可用端口（避免与 launchd 服务/旧进程冲突导致静默退出）
+    chosen_port = _find_available_port(port)
 
     _log("=" * 60)
     _log("🚀 HTML Document Center 启动")
     _log(f"📂 扫描目录: {cfg.get('scan_roots')}")
-    _log(f"🌐 访问: http://localhost:{port}")
+    _log(f"🌐 访问: http://localhost:{chosen_port}")
+    if chosen_port != port:
+        _log(f"⚠️ 端口 {port} 已被占用，已改用 {chosen_port}")
     _log("=" * 60)
 
-    web.run_app(app, host="127.0.0.1", port=port, print=None)
+    # v1.18.3: 打包版用「浏览器关闭即自动退出」的启动方式，
+    # 避免 macOS 单实例机制导致二次点击打不开；
+    # 命令行模式支持 DOC_CENTER_AUTO_OPEN=1 环境变量自动开浏览器（同事分享场景）
+    if getattr(sys, "frozen", False):
+        _run_frozen_server(app, chosen_port)
+    else:
+        if os.environ.get("DOC_CENTER_AUTO_OPEN") == "1":
+            _auto_open_browser(chosen_port)
+        web.run_app(app, host="127.0.0.1", port=chosen_port, print=None)
+
+
+def _run_frozen_server(app, port: int):
+    """打包版专用：启动服务 + 自动开浏览器 + 浏览器关闭后自动退出进程。
+
+    用底层 API（AppRunner + TCPSite）以拿到活跃连接集合，
+    watchdog 检测连接归零（浏览器关闭）后退出进程。
+    这样下次双击 app 是干净的冷启动，会重新开浏览器，绕开 macOS 单实例问题。
+    """
+    import asyncio
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+
+    runner = web.AppRunner(app)
+    loop.run_until_complete(runner.setup())
+    site = web.TCPSite(runner, "127.0.0.1", port)
+    loop.run_until_complete(site.start())
+    _log(f"✅ 服务已就绪: http://localhost:{port}")
+
+    # 自动打开浏览器
+    _auto_open_browser(port)
+
+    async def _watchdog():
+        server = runner.server
+        ever_connected = False
+        idle_secs = 0
+        boot_secs = 0
+        while True:
+            await asyncio.sleep(1)
+            conns = len(server.connections) if server is not None else 0
+            if conns > 0:
+                ever_connected = True
+                idle_secs = 0
+            elif ever_connected:
+                # 浏览器已连接过，现在连接归零 → 判定为浏览器关闭
+                idle_secs += 1
+                if idle_secs >= 3:
+                    _log("🧹 浏览器已关闭，自动退出进程")
+                    return
+            else:
+                # 从未连接：等待浏览器打开（最多 60 秒兜底）
+                boot_secs += 1
+                if boot_secs >= 60:
+                    _log("⏰ 60 秒内无浏览器连接，自动退出")
+                    return
+
+    try:
+        loop.run_until_complete(_watchdog())
+    finally:
+        loop.run_until_complete(runner.cleanup())
+        loop.close()
+
+
+def _find_available_port(start_port: int, max_tries: int = 20) -> int:
+    """从 start_port 开始向后探测，返回第一个可用的本地端口"""
+    import socket
+    for p in range(start_port, start_port + max_tries):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind(("127.0.0.1", p))
+            s.close()
+            return p
+        except OSError:
+            s.close()
+            continue
+    # 兜底：返回原端口（让 run_app 自己报错）
+    return start_port
+
+
+def _auto_open_browser(port: int):
+    """打包版启动后延迟自动打开浏览器（仅 frozen 模式调用）"""
+    import threading
+    import webbrowser
+
+    def _open():
+        time.sleep(1.2)  # 等服务监听就绪
+        try:
+            webbrowser.open(f"http://localhost:{port}")
+        except Exception as e:
+            _log(f"⚠️ 自动打开浏览器失败: {e}")
+
+    t = threading.Thread(target=_open, daemon=True)
+    t.start()
 
 
 if __name__ == "__main__":

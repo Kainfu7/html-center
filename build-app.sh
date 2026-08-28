@@ -190,12 +190,17 @@ LAUNCH
 
 chmod +x "${MACOS}/launch"
 
-# ── 可选：生成简易 icon ──
-# 如果没有现成 icns，创建一个占位图标（后续可替换）
-if command -v sips &>/dev/null; then
-    ICON_TMP=$(mktemp /tmp/doccenter_icon_XXXX.png)
-    # 用 sips 生成一个简单的金色圆角方块作为临时 icon
-    python3 -c "
+# ── 应用图标 ──
+# 优先用项目内的 DocCenter.icns，否则生成临时占位图标
+SCRIPT_DIR_FOR_ICON="$(cd "$(dirname "$0")" && pwd)"
+if [ -f "${SCRIPT_DIR_FOR_ICON}/icon/DocCenter.icns" ]; then
+    cp "${SCRIPT_DIR_FOR_ICON}/icon/DocCenter.icns" "${RESOURCES}/icon.icns"
+    echo "🎨 使用项目内图标: icon/DocCenter.icns"
+else
+    if command -v sips &>/dev/null; then
+        ICON_TMP=$(mktemp /tmp/doccenter_icon_XXXX.png)
+        # 用 sips 生成一个简单的金色圆角方块作为临时 icon
+        python3 -c "
 from PIL import Image, ImageDraw, ImageFont
 img = Image.new('RGB', (512, 512), '#1a1a2e')
 draw = ImageDraw.Draw(img)
@@ -212,17 +217,18 @@ draw.text(((512-tw)//2, (512-th)//2), 'D', fill='#1a1a2e', font=font)
 img.save('$ICON_TMP')
 " 2>/dev/null || true
 
-    if [ -f "$ICON_TMP" ]; then
-        sips -s format png "$ICON_TMP" --out "${ICON_TMP}.png" 2>/dev/null || true
-        mkdir -p "${RESOURCES}/icon.iconset"
-        for size in 16 32 64 128 256 512; do
-            sips -z "$size" "$ICON_TMP" --out "${RESOURCES}/icon.iconset/icon_${size}x${size}.png" 2>/dev/null || true
-            dbl=$((size * 2))
-            sips -z "$dbl" "$ICON_TMP" --out "${RESOURCES}/icon.iconset/icon_${size}x${size}@2x.png" 2>/dev/null || true
-        done
-        iconutil -c icns "${RESOURCES}/icon.iconset" -o "${RESOURCES}/icon.icns" 2>/dev/null || true
-        rm -rf "${RESOURCES}/icon.iconset"
-        rm -f "$ICON_TMP" "$ICON_TMP.png"
+        if [ -f "$ICON_TMP" ]; then
+            sips -s format png "$ICON_TMP" --out "${ICON_TMP}.png" 2>/dev/null || true
+            mkdir -p "${RESOURCES}/icon.iconset"
+            for size in 16 32 64 128 256 512; do
+                sips -z "$size" "$ICON_TMP" --out "${RESOURCES}/icon.iconset/icon_${size}x${size}.png" 2>/dev/null || true
+                dbl=$((size * 2))
+                sips -z "$dbl" "$ICON_TMP" --out "${RESOURCES}/icon.iconset/icon_${size}x${size}@2x.png" 2>/dev/null || true
+            done
+            iconutil -c icns "${RESOURCES}/icon.iconset" -o "${RESOURCES}/icon.icns" 2>/dev/null || true
+            rm -rf "${RESOURCES}/icon.iconset"
+            rm -f "$ICON_TMP" "$ICON_TMP.png"
+        fi
     fi
 fi
 

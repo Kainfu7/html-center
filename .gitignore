@@ -33,6 +33,9 @@ config.json
 DocCenter.app/
 *.dmg
 *.zip
+build/
+dist/
+icon/
 
 # ─── 内部 AI 工作文件（不推公开仓库） ───
 .agents/
